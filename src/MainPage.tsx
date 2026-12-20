@@ -45,7 +45,7 @@ export default function MainPage() {
       <style>{CSS_ALL}</style>
       <Focusable className="px-row" {...row}>
         <b className="px-title">{t("app")}</b>
-        <GButton on={other} onClick={openChats}>💬 {chatLabel()}</GButton>
+        {!running && <GButton on={other} onClick={openChats}>💬 {chatLabel()}</GButton>}
         {!!running && !other && <GameBadge game={running} />}
         {!!running && (
           <GButton on={useGame} onClick={toggleGame}>

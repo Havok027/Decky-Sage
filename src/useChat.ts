@@ -38,7 +38,7 @@ let activeChat = "";
 let syncing = false;
 const autoKey = (): string => (state.useGame && state.game ? runningAppId() || state.game : "");
 /** Abriu o chat de outro jogo (ou o geral com um jogo aberto): a pergunta é sobre aquele jogo, não sobre o que está rodando. */
-export const viewing = (): boolean => !!state.view && state.view.key !== autoKey();
+export const viewing = (): boolean => !state.game && !!state.view && state.view.key !== autoKey(); // com jogo aberto o chat é só dele
 export const chatKey = (): string => (viewing() ? state.view!.key : autoKey());
 /** Jogo a que o chat atual se refere ("" no chat geral). */
 export const chatGame = (): string => (viewing() ? state.view!.game : state.useGame ? state.game : "");
@@ -51,7 +51,7 @@ const syncChat = () => {
 };
 const pollGame = () => {
   const game = runningGame();
-  if (game !== state.game) update({ game, ...(game ? {} : { quick: false }) });
+  if (game !== state.game) update({ game, ...(game ? { view: null } : { quick: false }) });
   syncChat();
 };
 /** Troca o idioma da interface (e das respostas); "auto" segue o idioma do Steam. */

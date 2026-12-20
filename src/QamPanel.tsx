@@ -113,9 +113,9 @@ export default function QamPanel() {
           </div>
           <Focusable className="px-controls">
             <AudioStatus />
-            <Focusable className="px-btnrow g2" {...horizontal} style={showQuick ? { gridTemplateColumns: "3fr 2fr 2fr" } : { gridTemplateColumns: "1fr 1fr" }}>
+            <Focusable className="px-btnrow g2" {...horizontal} style={showQuick ? { gridTemplateColumns: "3fr 2fr" } : { gridTemplateColumns: game ? "1fr" : "1fr 1fr" }}>
               {showQuick && <QuickToggle />}
-              <GButton icon={<FaComments />} on={other} onClick={openChats}>{t("chats")}</GButton>
+              {!game && <GButton icon={<FaComments />} on={other} onClick={openChats}>{t("chats")}</GButton>}
               <GButton icon={<FaTrash />} disabled={!!pending} onClick={() => void clearChat()}>{t("trash")}</GButton>
             </Focusable>
             <div className="px-composer">
