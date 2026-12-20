@@ -1,4 +1,4 @@
-# Decky-Sage 0.4.20
+# Decky-Sage 0.4.21
 
-- **Menos respostas inventadas:** a IA agora recebe a instrução de que nomes de personagens, itens e lugares podem vir com erro de digitação ou de voz, de procurar o nome real mais próximo no jogo (e dizer "você provavelmente quis dizer X") e de nunca inventar. Se não tiver certeza de que algo existe no jogo, ela avisa.
-- **Quem respondeu:** cada resposta mostra, em letra pequena, a IA e o modelo que a gerou. Assim dá para ver qual modelo errou e trocar a ordem do fallback.
+- **Conversas só fora do jogo:** o botão 💬 aparece apenas quando não há jogo aberto. Com um jogo aberto, o chat é só dele e o botão some (a escolha de outro chat também é desfeita ao abrir um jogo).
+- **Atalhos sem texto cortado:** com o botão de Conversas fora do jogo, a linha do menu rápido volta ao tamanho de antes e o botão Atalhos mostra o texto inteiro.
