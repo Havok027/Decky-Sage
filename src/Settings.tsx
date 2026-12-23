@@ -3,6 +3,7 @@ import { ConfirmModal, DropdownItem, Focusable, ModalRoot, Navigation, PanelSect
 import { useEffect, useState } from "react";
 import ProviderBar from "./ProviderBar";
 import MessageSettings from "./MessageSettings";
+import { moveTabBy, positionInfo } from "./sidebarPosition";
 import { setSidebar, sidebarOn, sidebarSupported } from "./sidebar";
 import { importKey, moveProvider, setEnabled, setKey, setAutoswitch, setHistory, setModel, setSearch, setStyle, testKey } from "./api";
 import { lang, t } from "./i18n";
@@ -66,6 +67,14 @@ export default function Settings() {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [general, setGeneral] = useState(true);
   const [side, setSide] = useState(sidebarOn);
+  const [place, setPlace] = useState(positionInfo);
+  useEffect(() => {
+    if (!side) return;
+    setPlace(positionInfo());
+    const timer = setInterval(() => setPlace(positionInfo()), 1000); // o menu informa a posição ao se redesenhar
+    return () => clearInterval(timer);
+  }, [side]);
+  const moveSide = (delta: number) => { moveTabBy(delta); setPlace(positionInfo()); };
 
   const load = () =>
     void loadChat().then((s) => {
@@ -118,6 +127,18 @@ export default function Settings() {
         <>
           {row(`${t("autoswitch")}: ${t(auto ? "on" : "off")}`, () => { setAuto(!auto); void setAutoswitch(!auto).then(load); })}
           {sidebarSupported() && row(`${t("sidebar")}: ${t(side ? "on" : "off")}`, () => { setSidebar(!side); setSide(!side); })}
+          {sidebarSupported() && side && (
+            <PanelSectionRow>
+              <div style={{ width: "100%" }}>
+                <div className="px-label">{t("sidePos")}: {place ? `${place.index + 1}/${place.total}` : "—"}</div>
+                <Focusable className="px-btnrow g2" {...({ "flow-children": "horizontal" } as any)}>
+                  <GButton label="▲" disabled={!place || place.index <= 0} onClick={() => moveSide(-1)}>▲</GButton>
+                  <GButton label="▼" disabled={!place || place.index >= place.total - 1} onClick={() => moveSide(1)}>▼</GButton>
+                </Focusable>
+                <div className="px-hint">{t("sideHint")}</div>
+              </div>
+            </PanelSectionRow>
+          )}
           {providers.filter((p) => p.installed).length > 1 && (
             <PanelSectionRow>
               <div style={{ width: "100%" }}>

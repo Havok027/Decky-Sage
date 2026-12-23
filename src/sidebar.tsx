@@ -3,6 +3,7 @@ import { staticClasses } from "@decky/ui";
 import { FaSearch } from "react-icons/fa";
 import { ReactNode } from "react";
 import { t } from "./i18n";
+import { startPositioning, stopPositioning } from "./sidebarPosition";
 
 /** Aba própria na barra lateral do QAM (ao lado do ícone do Decky). Opcional, desligada por padrão. */
 const KEY = "decky-sage-sidebar";
@@ -26,6 +27,7 @@ const addSidebar = () => {
   removeSidebar(); // nunca duas abas iguais
   try {
     tabsHook.add({ id: TAB_ID, title: <div className={staticClasses.Title}>{t("app")}</div>, icon: <FaSearch />, content });
+    startPositioning(TAB_ID);
   } catch (err) { console.warn("[Decky-Sage] sidebar", err); }
 };
 
@@ -33,6 +35,12 @@ const addSidebar = () => {
 export const initSidebar = (panel: ReactNode) => {
   content = panel;
   if (sidebarOn()) addSidebar();
+};
+
+/** Plugin descarregado: tira a aba e o ajuste de posição. */
+export const disposeSidebar = () => {
+  stopPositioning();
+  removeSidebar();
 };
 
 export const setSidebar = (on: boolean) => {

@@ -7,7 +7,7 @@ import { t } from "./i18n";
 import { ROUTE } from "./types";
 
 import { disposeChat } from "./useChat";
-import { initSidebar, removeSidebar } from "./sidebar";
+import { disposeSidebar, initSidebar } from "./sidebar";
 
 export default definePlugin(() => {
   routerHook.addRoute(ROUTE, () => <MainPage />, { exact: true });
@@ -18,7 +18,7 @@ export default definePlugin(() => {
     content: <QamPanel />,
     icon: <FaSearch />,
     onDismount() {
-      removeSidebar();
+      disposeSidebar();
       disposeChat();
       routerHook.removeRoute(ROUTE);
     },
