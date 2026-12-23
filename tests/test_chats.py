@@ -35,6 +35,17 @@ class ChatsTest(unittest.TestCase):
         self.assertEqual(got("100"), [])
         self.assertEqual(got("200")[0]["text"], "y")
 
+    def test_clear_keeps_other_chats_photos(self):
+        m = load_main()
+        p = m.Plugin()
+        thumbs = {"100": "data:a", "200": "data:b"}
+        for key, thumb in thumbs.items():
+            p._keep_full([(thumb, "aGk=")])
+            p._save_chat(p._chats(), key, [{"role": "user", "text": "x", "thumb": thumb}])
+        asyncio.run(p.clear_history("100"))
+        self.assertEqual(asyncio.run(p.shot_full("data:a")), "")
+        self.assertEqual(asyncio.run(p.shot_full("data:b")), "aGk=")
+
     def test_list_chats_recent_first_with_game_names(self):
         m = load_main()
         p = m.Plugin()

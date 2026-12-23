@@ -102,9 +102,10 @@ const remember = (thumb: string, photo: string) => {
   while (fulls.size > 8) fulls.delete(fulls.keys().next().value as string);
 };
 
-/** Quais telas estão à vista: menu rápido aberto ou tela cheia montada. */
-const onScreen = { qam: false, full: false };
-export const setPanelVisible = (panel: "qam" | "full", visible: boolean) => { onScreen[panel] = visible; };
+/** Telas à vista agora: menu rápido (aba do Decky e/ou aba lateral) e tela cheia. */
+const onScreen = new Set<string | object>();
+export const setPanelVisible = (panel: string | object, visible: boolean) => { if (visible) onScreen.add(panel); else onScreen.delete(panel); };
+export const anyPanelVisible = (): boolean => onScreen.size > 0;
 
 /** Copia o texto (clipboard; se falhar, seleção temporária). */
 export const copyText = async (text: string) => {
@@ -303,7 +304,7 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<void> => {
     });
     retry = null;
     if (r.notice) notify(r.notice);
-    if (!onScreen.qam && !onScreen.full) {
+    if (!anyPanelVisible()) {
       const text = (r.text ?? "").replace(/\s+/g, " ").trim();
       toaster.toast({ title: t("app"), body: `${t("done")}: ${text.length > 90 ? `${text.slice(0, 90)}…` : text}` });
     }

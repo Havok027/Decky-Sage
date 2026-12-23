@@ -3,6 +3,7 @@ import { ConfirmModal, DropdownItem, Focusable, ModalRoot, Navigation, PanelSect
 import { useEffect, useState } from "react";
 import ProviderBar from "./ProviderBar";
 import MessageSettings from "./MessageSettings";
+import { setSidebar, sidebarOn, sidebarSupported } from "./sidebar";
 import { importKey, moveProvider, setEnabled, setKey, setAutoswitch, setHistory, setModel, setSearch, setStyle, testKey } from "./api";
 import { lang, t } from "./i18n";
 import { GButton, Skin } from "./ui";
@@ -64,6 +65,7 @@ export default function Settings() {
   const [provider, setProviderId] = useState("google");
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [general, setGeneral] = useState(true);
+  const [side, setSide] = useState(sidebarOn);
 
   const load = () =>
     void loadChat().then((s) => {
@@ -115,6 +117,7 @@ export default function Settings() {
       {general ? (
         <>
           {row(`${t("autoswitch")}: ${t(auto ? "on" : "off")}`, () => { setAuto(!auto); void setAutoswitch(!auto).then(load); })}
+          {sidebarSupported() && row(`${t("sidebar")}: ${t(side ? "on" : "off")}`, () => { setSidebar(!side); setSide(!side); })}
           {providers.filter((p) => p.installed).length > 1 && (
             <PanelSectionRow>
               <div style={{ width: "100%" }}>

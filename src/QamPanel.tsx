@@ -1,6 +1,6 @@
 import { useQuickAccessVisible } from "@decky/api";
 import { Focusable, Navigation, TextField } from "@decky/ui";
-import { useEffect, useRef, useState } from "react";
+import { RefObject, useEffect, useRef, useState } from "react";
 import { FaArrowLeft, FaCamera, FaComments, FaCog, FaExpandAlt, FaMicrophone, FaPaperPlane, FaStop, FaTrash } from "react-icons/fa";
 import AudioStatus from "./AudioStatus";
 import Waveform from "./Waveform";
@@ -13,9 +13,23 @@ import Signature from "./Signature";
 import { CSS_ALL } from "./styles";
 import { ROUTE } from "./types";
 import { GButton, ShotChip } from "./ui";
-import { cancelAudio, chatLabel, clearChat, viewing, stopIfRecording, loadChat, notify, sendChat, setDraft, setPanelVisible, stopAsk, toggleAudio, toggleShot, useChat, MAX_SHOTS } from "./useChat";
+import { anyPanelVisible, cancelAudio, chatLabel, clearChat, viewing, stopIfRecording, loadChat, notify, sendChat, setDraft, setPanelVisible, stopAsk, toggleAudio, toggleShot, useChat, MAX_SHOTS } from "./useChat";
 
 const horizontal = { "flow-children": "horizontal" } as any;
+
+/** O Steam mantém abas ocultas montadas: confere se este painel está mesmo na tela. */
+function useOnScreen(ref: RefObject<HTMLDivElement>, qamOpen: boolean): boolean {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    const el = ref.current;
+    const Observer = (el?.ownerDocument.defaultView as any)?.IntersectionObserver;
+    if (!el || !Observer) return;
+    const io = new Observer((entries: IntersectionObserverEntry[]) => setOn(entries[entries.length - 1].isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, [qamOpen]);
+  return on;
+}
 
 export default function QamPanel() {
   const { messages, pending, draft, recording, audio, shots, shooting, pendingThumbs, game, useGame, quick } = useChat();
@@ -23,17 +37,19 @@ export default function QamPanel() {
   const [view, setView] = useState<"chat" | "settings">("chat");
   const [height, setHeight] = useState(520);
   const root = useRef<HTMLDivElement>(null);
-  const visible = useQuickAccessVisible();
+  const qamOpen = useQuickAccessVisible();
+  const visible = useOnScreen(root, qamOpen) && qamOpen;
+  const panel = useRef({}).current; // há um painel na aba do Decky e outro na aba lateral
   useEffect(() => {
-    setPanelVisible("qam", visible);
-    return () => setPanelVisible("qam", false);
+    setPanelVisible(panel, visible);
+    return () => setPanelVisible(panel, false);
   }, [visible]);
   const canSend = !pending && (!!draft.trim() || recording || audio > 0 || shot);
 
   // Fechar o menu ou sair da tela nunca deixa o microfone aberto.
   useEffect(() => {
     if (!recording) return;
-    if (!visible) void cancelAudio();
+    if (!visible && !anyPanelVisible()) void cancelAudio(); // outra tela do plugin pode estar gravando
   }, [visible, recording]);
   useEffect(() => () => void stopIfRecording(), []);
 
