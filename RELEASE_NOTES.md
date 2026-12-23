@@ -1,4 +1,6 @@
-# Decky-Sage 0.4.21
+# Decky-Sage 0.4.22
 
-- **Conversas só fora do jogo:** o botão 💬 aparece apenas quando não há jogo aberto. Com um jogo aberto, o chat é só dele e o botão some (a escolha de outro chat também é desfeita ao abrir um jogo).
-- **Atalhos sem texto cortado:** com o botão de Conversas fora do jogo, a linha do menu rápido volta ao tamanho de antes e o botão Atalhos mostra o texto inteiro.
+- **Atalho na barra lateral do QAM:** ligue em Configurações → Aba na barra lateral. Se o ícone não aparecer (ou duplicar), feche e abra o menu ou reinicie o Steam.
+- **Áudio com duas telas:** um painel oculto não cancela a gravação de outro, e o aviso de resposta pronta considera só o que está na tela.
+- **Limpar histórico:** apaga apenas as fotos e áudios do chat atual (antes apagava as fotos de todos).
+- **Arquivos mais seguros:** chave, configurações e histórico não se corrompem se o aparelho desligar durante a gravação.

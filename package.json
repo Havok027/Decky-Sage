@@ -1,6 +1,6 @@
 {
   "name": "decky-sage",
-  "version": "0.4.21",
+  "version": "0.4.22",
   "description": "Pesquisa com IA (Gemini, OpenRouter, Groq e OrcaRouter) no SteamOS",
   "repository": {
     "type": "git",

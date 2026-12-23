@@ -252,9 +252,14 @@ class Plugin:
             return default
 
     def _save(self, path: str, data: Any) -> None:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # grava em um temporário e troca: desligar no meio não corrompe chave nem histórico
+        tmp = f"{path}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
 
     def _cfg(self) -> str:
         return self._path(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
@@ -483,10 +488,15 @@ class Plugin:
         return out
 
     async def clear_history(self, chat: str = "") -> None:
-        if self._recorder:
-            self._recorder.clips.clear()
-        shutil.rmtree(self._shots_dir(), ignore_errors=True)
         chats = self._chats()
+        for msg in chats.get(chat, []):  # apaga só os áudios e fotos deste chat
+            if self._recorder:
+                self._recorder.clips.pop(msg.get("clip"), None)
+            for thumb in msg.get("thumbs") or ([msg["thumb"]] if msg.get("thumb") else []):
+                try:
+                    os.remove(os.path.join(self._shots_dir(), self._shot_name(thumb)))
+                except OSError:
+                    pass
         self._save_chat(chats, chat, [])
 
     async def ask(self, question: str, game: str = "", audio: bool = False, shot: bool = False,
@@ -662,7 +672,8 @@ class Plugin:
             await self._recorder.cancel()
             question = f"🎤 {question}".strip()
         if image:
-            self._shot.discard()  # o arquivo some assim que o envio termina
+            if self._shot:
+                self._shot.discard()  # o arquivo some assim que o envio termina
             question = f"📷{'×' + str(total) if total > 1 else ''} {question}".strip()
             kept = [x for x in thumbs if thumb_ok(x)]
             await asyncio.to_thread(self._keep_full, [(t, d) for t, (_, d) in zip(thumbs, images)])
@@ -672,6 +683,8 @@ class Plugin:
                 sent["thumbs"] = kept
         if extra:
             sent["ctx"] = extra[:6000]
+        chats = self._chats()  # relê: a resposta demora e o arquivo pode ter mudado
+        history = chats.get(chat, [])
         history += [{"role": "user", "text": question, **sent},
                     *([{"role": "system", "text": "", "sys": switched}] if switched else []),
                     {"role": "model", **{k: v for k, v in reply.items() if k != "clip"}}]
