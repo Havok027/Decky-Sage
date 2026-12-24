@@ -267,6 +267,7 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<void> => {
   const shot = out.shots.length > 0;
   const last = out.shots[out.shots.length - 1];
   const thumbs = out.shots.map((s) => s.thumb).filter(Boolean);
+  out.shots.forEach((s) => remember(s.thumb, s.photo)); // já na espera da resposta, tocar na foto abre a grande
   update({ exhausted: "", quota: "" });
   update({
     pending: out.question || (hasAudio ? "🎤" : "📷"), pendingThumbs: thumbs,
@@ -294,7 +295,6 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<void> => {
       restore();
       return;
     }
-    out.shots.forEach((s) => remember(s.thumb, s.photo));
     update({
       messages: [...state.messages,
         { role: "user", text: `${shot ? `📷${thumbs.length > 1 ? `×${thumbs.length}` : ""} ` : ""}${hasAudio ? "🎤 " : ""}${out.question}`.trim(), clip: r.clip, thumb: thumbs[0], thumbs: thumbs.length > 1 ? thumbs : undefined },
