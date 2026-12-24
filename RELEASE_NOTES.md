@@ -1,3 +1,3 @@
-# Decky-Sage 0.4.23
+# Decky-Sage 0.4.24
 
-- **Posição da aba lateral:** em Configurações, use ▲ ▼ para mover o ícone do Decky-Sage uma casa por vez. A posição fica salva; feche e abra o menu para ver a mudança.
+- **Foto do chat nítida durante a pesquisa:** tocar no print enquanto a resposta não chegou abre a imagem em boa resolução (antes abria a miniatura ampliada).
