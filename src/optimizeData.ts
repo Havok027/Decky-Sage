@@ -2,7 +2,7 @@
 import type { Answers } from "./types";
 
 export interface Measure { at: number; secs: number; text: string }
-const KEY = "decky-sage-measure";
+const KEY = "decky-sage-measure2"; // as medições antigas tinham FPS médio errado
 
 const all = (): Record<string, Measure> => {
   try { return JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { return {}; }

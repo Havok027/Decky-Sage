@@ -15,6 +15,12 @@ class Measure(unittest.TestCase):
         text = asyncio.run(m.sample(1, lambda: False, 60, timer=True))
         self.assertIn("Measured over 1 s", text)
 
+    def test_average_ignores_instant_frames(self):
+        ft = [32.0, 0.5] * 500  # framegen: quadros alternados
+        text = Metrics._fps_text((Metrics._rates(ft), ft))
+        self.assertIn("avg 62,", text)
+        self.assertLess(max(Metrics._rates(ft)), 70)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,7 +30,7 @@ class MangoLogTest(unittest.TestCase):
         self.assertLess(os.path.getsize(path), 200)
         with open(path, "r+b") as fh:  # o jogo continua gravando na posição antiga
             fh.seek(size)
-            fh.write(rows(400, 200).replace("60,", "30,").encode())
+            fh.write(rows(400, 200).replace("60,16.6,", "30,33.3,").encode())
         self.assertIn("avg 30", m._mango(time.time() - 5, 20))
 
     def test_short_wrapper_script(self):
