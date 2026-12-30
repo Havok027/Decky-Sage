@@ -163,6 +163,17 @@ class Plugin:
     async def get_device(self) -> str:
         return await asyncio.to_thread(self._device.name) if self._device else ""
 
+    async def measure(self, seconds: int, target: int = 0) -> str:
+        """Mede o jogo aberto sem chamar a IA. Vazio se cancelado ou sem medidor."""
+        if not self._metrics:
+            return ""
+        self._measure_gen = mine = getattr(self, "_measure_gen", 0) + 1
+        block = await self._metrics.sample(max(1, min(int(seconds), 600)), lambda: mine != self._measure_gen, int(target or 0))
+        return block or ""
+
+    async def cancel_measure(self) -> None:
+        self._measure_gen = getattr(self, "_measure_gen", 0) + 1
+
     async def take_shot(self) -> bool:
         return await self._shot.take() if self._shot else False
 
@@ -522,6 +533,8 @@ class Plugin:
         if clip:
             parts.append({"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(clip).decode()}})
         directive, tokens = STYLES.get(cfg.get("style", "normal"), ("", 1024))
+        if extra.startswith("[Settings request."):
+            directive, tokens = "", 2048  # a lista completa não pode ser cortada pelo estilo "curto"
         if extra:
             parts.insert(0, {"text": extra[:8000]})
         if directive:
