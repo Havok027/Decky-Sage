@@ -7,7 +7,7 @@ const ts = require("typescript");
 const source = fs.readFileSync(path.join(__dirname, "..", "src", "optimizeData.ts"), "utf8");
 const mod = { exports: {} };
 new Function("module", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(mod, mod.exports);
-const { settingsRequest } = mod.exports;
+const { settingsRequest, shotMeta } = mod.exports;
 const l = { changes: "Só mudanças", full: "Lista completa", none: "Nada", spare: "Se sobrar FPS", short: "Se faltar FPS", log: "Log", noLog: "Sem log", reading: "Leitura" };
 const a = { res: "800p", fps: 60, fg: false, fsr: false, up: "none", prio: "qual" };
 
@@ -31,4 +31,15 @@ test("o botão se afasta do que já está no canto", () => {
   assert.strictEqual(shiftFor(btn, badge, false), 60); // topo: desce
   assert.strictEqual(shiftFor(btn, badge, true), 56); // embaixo: sobe
   assert.strictEqual(shiftFor(btn, { left: 300, right: 400, top: 40, bottom: 100 }, false), 0);
+});
+
+test("formato compacto parâmetro | antes | depois | motivo e metadados das capturas", () => {
+  const out = settingsRequest("Valheim", "Legion Go", a, true, { at: 0, secs: 300, text: "FPS (MangoHud log): avg 71, 1% low 50, 0.1% low 40\n- Dominant bottleneck: GPU (avg load 99%)" }, l);
+  assert.match(out, /parameter \| before \| after \| reason/);
+  const meta = shotMeta(4, { at: 0, secs: 300, text: "FPS (MangoHud log): avg 71, 1% low 50, 0.1% low 40\n- Dominant bottleneck: GPU (avg load 99%)" });
+  assert.match(meta, /Screenshot 1 of 4: settings screen with MangoHud overlay; measured FPS avg 71/);
+  assert.match(meta, /Screenshot 4 of 4/);
+  assert.match(meta, /dominant bottleneck: GPU/);
+  assert.strictEqual(shotMeta(0, null), "");
+  assert.strictEqual(shotMeta(9, null).trim().split("\n").length, 4); // teto de 4
 });

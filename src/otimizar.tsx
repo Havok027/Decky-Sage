@@ -21,12 +21,17 @@ export const buttonOn = () => get(SHOW) !== "0";
 export const setButtonOn = (on: boolean) => set(SHOW, on ? "1" : "0");
 
 /** Só prepara as opções de inicialização e o tempo: quem abre o jogo é o usuário, e a captura começa no envio do formulário. */
+let starting = false; // trava de toque duplo enquanto prepara
 const start = async (appid: string) => {
+  if (starting) return;
   if (Router.MainRunningApp) { toast(t("optRunning")); return; }
-  const status = await mangoStatus();
-  if ((await enableMango(appid, status.env ?? "", status.script)) !== "ok") { toast(t("cfgFail")); return; }
-  set(PENDING, appid);
-  toast(t("optReady"));
+  starting = true;
+  try {
+    const status = await mangoStatus();
+    if ((await enableMango(appid, status.env ?? "", status.script)) !== "ok") { toast(t("cfgFail")); return; }
+    set(PENDING, appid);
+    toast(t("optReady"));
+  } finally { starting = false; }
 };
 
 function StartModal({ appid, closeModal }: { appid: string; closeModal?: () => void }) {
@@ -48,10 +53,10 @@ function StartModal({ appid, closeModal }: { appid: string; closeModal?: () => v
 }
 
 /** Há algo desenhado sob o botão (selo de outro plugin, logo)? Ignora fundos grandes e caixas invisíveis. */
-const overlap = (box: HTMLElement, atBottom: boolean): number => {
+const overlap = (box: HTMLElement, atBottom: boolean, base?: { left: number; right: number; top: number; bottom: number; width: number; height: number }): number => {
   const doc = box.ownerDocument;
   const win = doc.defaultView;
-  const me = box.getBoundingClientRect();
+  const me = base ?? box.getBoundingClientRect(); // mede sempre da posição original, sem acumular desvio
   if (!win || !me.width) return 0;
   let shift = 0;
   for (const fx of [0.05, 0.5, 0.95]) {
@@ -77,12 +82,16 @@ function useClearCorner(atBottom: boolean, key: string) {
   useEffect(() => {
     setOffset(0);
     let tries = 0;
+    let base: { left: number; right: number; top: number; bottom: number; width: number; height: number } | undefined;
     const timer = setInterval(() => {
-      const shift = ref.current ? overlap(ref.current, atBottom) : 0;
-      if (shift) setOffset((o) => Math.min(o + shift, 320));
+      const el = ref.current;
+      if (el && !base) { const r = el.getBoundingClientRect(); if (r.width) base = { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; }
+      // recalcula do zero a cada vez: se o selo sumir, o botão volta ao canto em vez de ficar afastado
+      const shift = el ? overlap(el, atBottom, base) : 0;
+      setOffset(Math.min(shift, 320));
       if (++tries >= 20) clearInterval(timer);
     }, 500);
-    return () => clearInterval(timer);
+    return () => clearInterval(timer); // desmontar limpa o timer
   }, [atBottom, key]);
   return { ref, offset };
 }

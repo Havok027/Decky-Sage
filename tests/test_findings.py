@@ -32,5 +32,15 @@ class FindingsTest(unittest.TestCase):
         self.assertIn("CPU-bound", out)
 
 
+    def test_dominant_bottleneck_vram_and_gpu(self):
+        out = "\n".join(Metrics().findings({"VRAM used %": [95.0] * 40, "GPU load %": [99.0] * 40}, data([60] * 300), 60))
+        self.assertIn("Dominant bottleneck: VRAM", out)
+        self.assertIn("VRAM nearly full", out)
+        out = "\n".join(Metrics().findings({"GPU load %": [99.0] * 40}, data([60] * 300), 60))
+        self.assertIn("Dominant bottleneck: GPU", out)
+        out = "\n".join(Metrics().findings({"GPU load %": [50.0] * 40}, data([60] * 300), 60))
+        self.assertIn("Dominant bottleneck: none found", out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,7 @@ import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
 import { watchLaunch } from "./launch";
-import { loadMeasure, logSummary, saveMeasure, settingsRequest } from "./optimizeData";
+import { loadMeasure, logSummary, saveMeasure, settingsRequest, shotMeta } from "./optimizeData";
 import { captureLog, measureSecs, newCapture, skipWarmup, sleep } from "./capture";
 import { protonInfo } from "./protondb";
 import { lang, langSetting, saveLangSetting, setAiName, t } from "./i18n";
@@ -240,7 +240,8 @@ const launchWatcher = setInterval(() => {
 
 /** Chamado quando o plugin é descarregado. */
 export const disposeChat = () => {
-  newCapture();
+  newCapture(); // acorda esperas da sessão velha
+  void cancelMeasure().catch(() => {}); // e para a medição no backend, sem envio depois
   held = null;
   clearInterval(launchWatcher);
   if (poller) clearInterval(poller);
@@ -430,7 +431,7 @@ export const cancelSettings = async () => {
 };
 
 type Wait = NonNullable<typeof state.waitShot>;
-let held: { wait: Wait; shots: Shot[] } | null = null; // formulário e prints durante a captura
+let held: { wait: Wait; shots: Shot[]; token: number } | null = null; // formulário e prints durante a captura (token = sessão dona)
 
 const giveBack = () => {
   if (held) update({ capture: "", waitShot: held.wait, shots: held.shots });
@@ -453,21 +454,23 @@ export const cancelCapture = () => {
 
 /** MangoHud ativo: avisa, espera 2 min, captura o log e só então envia à IA. */
 const captureThenAsk = async (wait: Wait) => {
+  if (held) return; // já há uma captura em andamento: segundo toque não duplica o envio
   const mine = newCapture();
   const appid = runningAppId();
   const secs = measureSecs();
-  held = { wait, shots: state.shots };
+  held = { wait, shots: state.shots, token: mine };
   update({ waitShot: null, shots: [], capture: "warmup" });
   Navigation.CloseSideMenus();
   notify("capWarn", undefined, { time: fmtTime(secs) });
   const text = await captureLog(mine, appid, secs, wait.a.fps, () => { update({ capture: "measure" }); notify("capStart", undefined, { time: fmtTime(secs) }); });
-  if (text === null) { if (held?.wait === wait) giveBack(); return; }
+  if (text === null) { if (held?.token === mine) giveBack(); return; }
   if (text) saveMeasure(appid, { at: Date.now(), secs, text });
-  while (held?.wait === wait && (state.pending || state.shooting || state.recording)) await sleep(1000); // não atropela outra mensagem
-  if (held?.wait !== wait) return; // cancelada
+  while (held?.token === mine && (state.pending || state.shooting || state.recording)) await sleep(1000, mine); // não atropela outra mensagem
+  if (held?.token !== mine) return; // cancelada ou substituída: nada é enviado
   if (!text || chatKey() !== wait.chat) { giveBack(); notify("capFail"); return; }
-  update({ capture: "", shots: held.shots });
-  held = null;
+  const shots = held.shots;
+  held = null; // reivindica o envio antes de mandar: cancelar depois daqui não devolve nem duplica
+  update({ capture: "", shots });
   const before = state.messages.length;
   await askSettings(wait.a, true);
   if (state.messages.length === before && !retry) update({ waitShot: wait });
@@ -504,7 +507,8 @@ export const askSettings = async (a: Answers, withShot = false): Promise<boolean
   const shot = withShot && state.shots.length > 0;
   const measured = loadMeasure(runningAppId());
   const line = `⚙️ ${t("q5ask", { game, device: dev })} · ${a.res} · ${a.fps} fps${a.fg ? ` · ${t("fg")}` : ""}${a.fsr ? " · FSR 4 mod" : ""} · ${t(`p_${a.prio}`)}${shot ? " · 📷" : ""} · ${logSummary(measured, { log: t("logLabel"), noLog: t("noLog") })}`;
-  const extra = settingsRequest(game, dev, a, shot, measured, { changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort"), log: t("logLabel"), noLog: t("noLog"), reading: t("logReading") });
+  const extra = settingsRequest(game, dev, a, shot, measured, { changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort"), log: t("logLabel"), noLog: t("noLog"), reading: t("logReading") })
+    + (shot ? shotMeta(state.shots.length, measured) : ""); // metadados curtos das até 4 capturas
   const mine = state.shots;
   update({ waitShot: null });
   await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true }, true);
