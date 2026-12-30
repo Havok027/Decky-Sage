@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, "..", "src", "optimizeData.t
 const mod = { exports: {} };
 new Function("module", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(mod, mod.exports);
 const { settingsRequest, shotMeta } = mod.exports;
-const l = { changes: "Só mudanças", full: "Lista completa", none: "Nada", spare: "Se sobrar FPS", short: "Se faltar FPS", log: "Log", noLog: "Sem log", reading: "Leitura" };
+const l = { changes: "Só mudanças", full: "Lista completa", none: "Nada", spare: "Se sobrar FPS", short: "Se faltar FPS", log: "Log", noLog: "Sem log", reading: "Leitura", adjust: "Ajustar", from: "De", to: "Para", why: "Por quê" };
 const a = { res: "800p", fps: 60, fg: false, fsr: false, up: "none", prio: "qual" };
 
 test("pedido leva a prioridade, o formato e a medição quando existe", () => {
@@ -33,9 +33,10 @@ test("o botão se afasta do que já está no canto", () => {
   assert.strictEqual(shiftFor(btn, { left: 300, right: 400, top: 40, bottom: 100 }, false), 0);
 });
 
-test("formato compacto parâmetro | antes | depois | motivo e metadados das capturas", () => {
+test("formato em blocos Ajustar/De → Para/Por quê e metadados das capturas", () => {
   const out = settingsRequest("Valheim", "Legion Go", a, true, { at: 0, secs: 300, text: "FPS (MangoHud log): avg 71, 1% low 50, 0.1% low 40\n- Dominant bottleneck: GPU (avg load 99%)" }, l);
-  assert.match(out, /parameter \| before \| after \| reason/);
+  assert.match(out, /"Ajustar: <parameter>"\n"De: <before> → Para: <after>"\n"Por quê: <reason/);
+  assert.doesNotMatch(out, /parameter \| before/);
   const meta = shotMeta(4, { at: 0, secs: 300, text: "FPS (MangoHud log): avg 71, 1% low 50, 0.1% low 40\n- Dominant bottleneck: GPU (avg load 99%)" });
   assert.match(meta, /Screenshot 1 of 4: settings screen with MangoHud overlay; measured FPS avg 71/);
   assert.match(meta, /Screenshot 4 of 4/);
@@ -66,14 +67,15 @@ test("sessão por jogo guarda foto e histórico; reiniciar apaga; mudança de al
   assert.match(cmp, /FPS avg 50 -> 60 \(\+10\)/);
   assert.match(cmp, /GPU temp 75 C -> 72 C \(-3\)/);
   assert.match(cmp, /Dominant bottleneck: GPU \(avg load 99%\) -> none/);
-  const ctx = sessionContext(s, "config", true, cmp);
+  const ctx = sessionContext(s, "config", true, cmp, l);
   assert.match(ctx, /changed ONLY what was asked/);
   assert.match(ctx, /Sombras \| Alto \| Médio/);
   const req = settingsRequest("Valheim", "Legion Go", a, true, after, l, ctx);
   assert.doesNotMatch(req, /Ignore settings recommended earlier/);
-  const perf = bottleneckRequest("Valheim", "Legion Go", "low FPS", a, after, sessionContext({ ...s, perf: [run] }, "perf", true, cmp));
+  const perf = bottleneckRequest("Valheim", "Legion Go", "low FPS", a, after, sessionContext({ ...s, perf: [run] }, "perf", true, cmp, l), l);
   assert.match(perf, /^\[Bottleneck request\./);
-  assert.match(perf, /parameter \| before \| after \| reason/);
+  assert.match(perf, /"Ajustar: <parameter>"/);
+  assert.doesNotMatch(perf, /parameter \| before/);
   assert.match(perf, /saved settings screens/);
   clearSession("100");
   assert.strictEqual(loadSession("100"), null);
@@ -101,13 +103,22 @@ test("veredito do plugin: meta, tolerância, folga, calor e gargalo", () => {
   assert.strictEqual(MAX_ROUNDS, 3);
   assert.strictEqual(smallGain(m(50, 40), m(51, 41)), true);
   assert.strictEqual(smallGain(m(50, 40), m(55, 44)), false);
-  const s = { config: [{ reply: "Sombras | Alto | Médio | GPU\nTexturas | Alto | Alto | manter" }], perf: [{ reply: "Reflexos | Alto | Baixo | gargalo" }] };
-  assert.deepStrictEqual(changedParams(s), ["Sombras", "Texturas", "Reflexos"]);
-  const q = qualityRequest("Valheim", "Legion Go", a, m(75, 65), 25, "");
+  const s = { config: [{ reply: "Sombras | Alto | Médio | GPU\nTexturas | Alto | Alto | manter" }], perf: [{ reply: "Ajustar: Reflexos\nDe: Alto → Para: Baixo\nPor quê: gargalo\n\nAdjust: Fog\nFrom: High → To: Low\nWhy: headroom" }] };
+  assert.deepStrictEqual(changedParams(s), ["Sombras", "Texturas", "Reflexos", "Fog"]); // formato antigo e novo
+  const q = qualityRequest("Valheim", "Legion Go", a, m(75, 65), 25, "", l);
   assert.match(q, /headroom budget: about 25%/);
-  assert.match(q, /at most 2 lines/);
+  assert.match(q, /at most 2 blocks/);
+  assert.match(q, /"Ajustar: <parameter>"/);
   const req = settingsRequest("Valheim", "Legion Go", a, true, m(50, 40, 80, 75, "GPU (avg load 99%)"), l);
   assert.doesNotMatch(req, /with FPS headroom, raise options/);
   assert.match(req, /mandatory ONLY if its expected gain is relevant/);
   assert.match(req, /90-94 C with stable FPS is acceptable/);
+});
+
+test("notificação da resposta dispara antes do return (regressão: toast inalcançável)", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "useChat.ts"), "utf8");
+  const notice = src.indexOf("if (r.notice) notify(r.notice);");
+  const toast = src.indexOf("if (!anyPanelVisible())");
+  const ret = src.indexOf("return r.text");
+  assert.ok(notice > 0 && toast > notice && ret > toast, "toast precisa vir antes do return da resposta");
 });

@@ -41,6 +41,8 @@ class MangoLogTest(unittest.TestCase):
         body = open(st["script"]).read()
         self.assertIn("exec mangohud", body)
         self.assertIn("output_folder=" + m.folder(), body)
+        self.assertIn("font_size=32", body)  # cronômetro legível durante a medição
+        self.assertIn("custom_text=Sage", body)
 
     def test_long_window_stats(self):
         m = Metrics()

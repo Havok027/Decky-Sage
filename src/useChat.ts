@@ -32,6 +32,8 @@ const update = (patch: Partial<typeof state>) => {
 
 export const notify = (key: string, code?: number, vars?: Record<string, string>) =>
   toaster.toast({ title: t("app"), body: t(key, vars) + ((key === "ERR" || key === "BUSY") && code ? ` (${code})` : "") });
+/** Rótulos do formato em blocos (Ajustar/De → Para/Por quê), no idioma do plugin. */
+const changeLabels = () => ({ adjust: t("setAdjust"), from: t("setFrom"), to: t("setTo"), why: t("setWhy") });
 export const runningGame = (): string => Router.MainRunningApp?.display_name ?? "";
 export const runningAppId = (): string => String(Router.MainRunningApp?.appid ?? "");
 export const setDraft = (draft: string) => update({ draft });
@@ -310,11 +312,11 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<string> => {
     });
     retry = null;
     if (r.notice) notify(r.notice);
-    return r.text ?? "";
-    if (!anyPanelVisible()) {
+    if (!anyPanelVisible()) { // painel fechado: avisa que a resposta chegou (antes do return, senão nunca dispara)
       const text = (r.text ?? "").replace(/\s+/g, " ").trim();
       toaster.toast({ title: t("app"), body: `${t("done")}: ${text.length > 90 ? `${text.slice(0, 90)}…` : text}` });
     }
+    return r.text ?? "";
   } catch {
     if (id !== run) return "";
     notify("ERR");
@@ -501,7 +503,7 @@ export const improveGraphics = async () => {
   if (v.kind !== "headroom") { concludeLocal(appid, a, shots, "config", measured, session.done.measure, v.kind); return; }
   const dev = await deviceName();
   const extra = qualityRequest(state.game, dev, a, measured, v.headroom,
-    sessionContext(session, "config", true, compareMeasures(session.done.measure, measured)));
+    sessionContext(session, "config", true, compareMeasures(session.done.measure, measured), changeLabels()), changeLabels());
   const line = `✨ ${t("sessImproveAsk", { game: state.game, pct: String(v.headroom) })} · 📷`;
   const reply = await submit({ question: line, audio: 0, shots, extra, proton: false }, true);
   if (reply) {
@@ -544,8 +546,8 @@ export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adj
     }
     saveSession(appid, { ...session, phase: "target", rounds: { ...rounds, target: rounds.target + 1 } });
   }
-  const sessionText = session?.perf.length ? sessionContext(session, "perf", adjustedOnly, compareMeasures(before, measured)) : "";
-  const extra = bottleneckRequest(game, dev, SYMPTOM[sym], a, measured, sessionText, db);
+  const sessionText = session?.perf.length ? sessionContext(session, "perf", adjustedOnly, compareMeasures(before, measured), changeLabels()) : "";
+  const extra = bottleneckRequest(game, dev, SYMPTOM[sym], a, measured, sessionText, changeLabels(), db);
   const reply = await submit({ question: line, audio: 0, shots, extra, proton: true, target: a.fps }, true);
   if (reply) storeSession(appid, a, shots, "perf", { at: Date.now(), asked: line, reply, measure: measured, symptom: sym });
 };
@@ -686,9 +688,9 @@ export const askSettings = async (a: Answers, withShot = false, opts: { shots?: 
   const measured = loadMeasure(appid);
   const session = loadSession(appid);
   const sessionText = session && opts.adjustedOnly
-    ? sessionContext(session, "config", true, compareMeasures(opts.beforeMeasure ?? null, measured)) : "";
+    ? sessionContext(session, "config", true, compareMeasures(opts.beforeMeasure ?? null, measured), changeLabels()) : "";
   const line = `⚙️ ${t("q5ask", { game, device: dev })} · ${a.res} · ${a.fps} fps${a.fg ? ` · ${t("fg")}` : ""}${a.fsr ? " · FSR 4 mod" : ""} · ${t(`p_${a.prio}`)}${shot ? " · 📷" : ""} · ${logSummary(measured, { log: t("logLabel"), noLog: t("noLog") })}`;
-  const extra = settingsRequest(game, dev, a, shot, measured, { changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort"), log: t("logLabel"), noLog: t("noLog"), reading: t("logReading") }, sessionText)
+  const extra = settingsRequest(game, dev, a, shot, measured, { changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort"), log: t("logLabel"), noLog: t("noLog"), reading: t("logReading"), ...changeLabels() }, sessionText)
     + (shot ? shotMeta(mine.length, measured) : ""); // metadados curtos das até 4 capturas
   update({ waitShot: null });
   const reply = await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true }, true);

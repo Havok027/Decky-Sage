@@ -20,7 +20,13 @@ export const PRIORITY: Record<Answers["prio"], string> = {
 };
 
 /** Textos fixos da resposta, já no idioma do plugin (a IA copiava os rótulos em inglês). */
-export interface Labels { changes: string; full: string; none: string; spare: string; short: string; log: string; noLog: string; reading: string }
+export interface ChangeLabels { adjust: string; from: string; to: string; why: string }
+export interface Labels extends ChangeLabels { changes: string; full: string; none: string; spare: string; short: string; log: string; noLog: string; reading: string }
+
+/** Um bloco por item, com linha em branco entre blocos (pedido do usuário: o formato com "|" confundia).
+ * Ajustar: <parâmetro> / De: <antes> → Para: <depois> / Por quê: <motivo> */
+const changeBlock = (l: ChangeLabels, before: string, reason: string): string =>
+  `"${l.adjust}: <parameter>"\n"${l.from}: <${before}> → ${l.to}: <after>"\n"${l.why}: <${reason}>"\n<blank line between blocks>`;
 
 /** Resumo do log, escrito pelo plugin (prova de que a medição foi junto). */
 export const logSummary = (m: Measure | null, l: Pick<Labels, "log" | "noLog">): string => {
@@ -58,8 +64,8 @@ export const settingsRequest = (game: string, dev: string, a: Answers, shot: boo
     + "Reply ONLY in this plain format, in the reply language, no introduction, explanations or generic warnings. Copy the quoted texts exactly, do not translate them:\n"
     + `"${shot ? l.changes : l.full}"\n"${logSummary(m, l)}"\n` + (m ? `"${l.reading}:" <one short line: what the log shows (FPS against the target, GPU, CPU, temperature or power limit) and what that allows>\n` : "") + `<blank line>\nFPS: <limit>\nTDP: <watts for the current power state> (if plugged in, add the on-battery value)\n<blank line>\n`
     + (shot
-      ? `<one changed option per line, exactly as: parameter | before | after | reason (short, tied to the measurement); if none must change, write only "${l.none}">\n`
-      : "<one option per line, exactly as: parameter | before (current value, or unknown) | after | reason (short, tied to the measurement)>\n")
+      ? `<one block per changed option, exactly as:\n${changeBlock(l, "before", "reason, short, tied to the measurement")}\nif none must change, write only "${l.none}">\n`
+      : `<one block per option, exactly as:\n${changeBlock(l, "before, current value or unknown", "reason, short, tied to the measurement")}>\n`)
     + `<blank line>\n"${l.spare}:" <OPTIONAL improvement only if there is real headroom above the target, otherwise write only that there is none; optional never counts as a required change>\n"${l.short}:" <one change only if FPS falls short, otherwise write only that there is none>\n`
     + "Add one 'Proton: ...' line only if something should change. This format overrides any other instruction about length or Proton.]";
 };
@@ -138,7 +144,7 @@ export const compareMeasures = (before: Measure | null, after: Measure | null): 
 };
 
 /** Bloco da sessão injetado só nos fluxos de otimização/gargalo (nunca no chat normal). */
-export const sessionContext = (s: OptSession, origin: "config" | "perf", adjustedOnly: boolean, comparison: string): string => {
+export const sessionContext = (s: OptSession, origin: "config" | "perf", adjustedOnly: boolean, comparison: string, l: ChangeLabels): string => {
   const runs = origin === "config" ? s.config : s.perf;
   const last = runs[runs.length - 1];
   if (!last) return "";
@@ -150,7 +156,7 @@ export const sessionContext = (s: OptSession, origin: "config" | "perf", adjuste
     + `Previous request: ${last.asked}\nPrevious recommendation:\n${last.reply}\n`
     + (comparison ? `${comparison} ` : "")
     + antiFlip(s)
-    + "Report ONLY what must change now, one per line as: parameter | before | after | reason; a change is mandatory ONLY with relevant expected gain (about 5% or more FPS) or to fix the dominant bottleneck/temperature, anything else must be marked optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. ";
+    + `Report ONLY what must change now, one block per item exactly as:\n${changeBlock(l, "before", "reason, short, tied to the measurement")}\na change is mandatory ONLY with relevant expected gain (about 5% or more FPS) or to fix the dominant bottleneck/temperature, anything else must be marked optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. `;
 };
 
 
@@ -182,11 +188,14 @@ export const smallGain = (before: Measure | null, after: Measure | null): boolea
   const a = after ? parseMeasure(after.text) : null;
   return !!b && !!a && b.avg > 0 && (a.avg - b.avg) / b.avg < 0.03;
 };
-/** Parâmetros já alterados nas rodadas anteriores (anti-volta entre fases). */
+/** Parâmetros já alterados nas rodadas anteriores (anti-volta entre fases). Lê o formato em blocos
+ * ("Ajustar: X" / "Adjust: X") e o antigo com "|" das sessões já guardadas. */
 export const changedParams = (s: OptSession): string[] => {
   const names = new Set<string>();
   for (const run of [...s.config, ...s.perf]) {
     for (const line of run.reply.split("\n")) {
+      const block = line.match(/^\s*(?:Ajustar|Adjust)\s*:\s*(.+?)\s*$/i);
+      if (block && block[1]) { names.add(block[1]); continue; }
       const parts = line.split("|");
       if (parts.length >= 3 && parts[0].trim() && !/^(FPS|TDP|Proton)$/i.test(parts[0].trim())) names.add(parts[0].trim());
     }
@@ -201,7 +210,7 @@ const antiFlip = (s: OptSession): string => {
 };
 
 /** Pedido de melhoria gráfica: só a pedido do usuário, folga como orçamento, no máximo 2 itens. */
-export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure, headroom: number, session: string): string =>
+export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure, headroom: number, session: string, l: ChangeLabels): string =>
   `[Graphics improvement request, explicitly asked by the user because the game already meets its target. Game: ${game}. Device: ${dev}. `
   + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, priority ${PRIORITY[a.prio]}. Measured headroom budget: about ${headroom}% FPS above the target; spend at most that budget and keep the 1% low at or above the target. `
   + (session ? `${session}` : "The attached screenshots are the saved settings screens: use them ONLY to know which options exist and their current values. ")
@@ -209,10 +218,10 @@ export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure
   + "Suggest ONLY 1 or 2 improvements with the highest visual impact that fit the headroom budget. Never list an option that stays the same, and never lower anything in this request. "
   + "Reply ONLY in this plain format, in the reply language, no introduction or generic warnings:\n"
   + "<one short line: the headroom found and what it allows>\n"
-  + "<one improved option per line, at most 2 lines, exactly as: parameter | before | after | reason (short, visual impact); use the on-screen names from the screenshots>]";
+  + `<at most 2 blocks, one per improved option, exactly as:\n${changeBlock(l, "before", "reason, short, visual impact")}\nuse the on-screen names from the screenshots>]`;
 
 /** Pedido da sessão de gargalo: a foto guardada serve só para a IA saber as opções a alterar. */
-export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, db = ""): string => {
+export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, l: ChangeLabels, db = ""): string => {
   const base = a.fg ? Math.round(a.fps / 2) : a.fps;
   return `[Bottleneck request. Game: ${game}. Device: ${dev}. Reported problem: ${symptom}. `
     + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, frame generation ${a.fg ? `yes (base ${base} fps)` : "no"}, priority ${PRIORITY[a.prio]}. `
@@ -221,7 +230,7 @@ export const bottleneckRequest = (game: string, dev: string, symptom: string, a:
     + "Use the plugin's Findings and the Dominant bottleneck line; never contradict them. List a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; if no bottleneck was found, say so and offer only optional improvements, clearly marked optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. "
     + "Reply ONLY in this plain format, in the reply language, no introduction or generic warnings:\n"
     + "<one short line: the dominant bottleneck and what the measurement shows>\n"
-    + "<one changed option per line, exactly as: parameter | before | after | reason (short, tied to the measurement); use the on-screen names from the screenshots; never list an option that stays the same; if none must change, write only that nothing must change>\n"
+    + `<one block per changed option, exactly as:\n${changeBlock(l, "before", "reason, short, tied to the measurement")}\nuse the on-screen names from the screenshots; never list an option that stays the same; if none must change, write only that nothing must change>\n`
     + "FPS: <limit>\nTDP: <watts for the current power state> (if plugged in, add the on-battery value)\n"
     + `Add one 'Proton: ...' line only if something should change.${db ? ` ${db}` : ""}]`;
 };

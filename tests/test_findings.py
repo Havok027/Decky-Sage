@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -55,6 +56,48 @@ class FindingsTest(unittest.TestCase):
         self.assertIn("Dominant bottleneck: GPU", out)
         out = "\n".join(Metrics().findings({"GPU load %": [50.0] * 40}, data([60] * 300), 60))
         self.assertIn("Dominant bottleneck: none found", out)
+
+
+class VramEffectiveTest(unittest.TestCase):
+    """Memória unificada: dedicado de 512 MB + compartilhada grande não é gargalo (foto do Valheim:
+    overlay mostrava 3.2 GiB usados, o plugin dizia 98% de 512 MB)."""
+
+    def snap(self, vram_used_mb, vram_total_mb, gtt_used_mb, gtt_total_mb=None):
+        gpu = tempfile.mkdtemp()
+        files = {"mem_info_vram_used": vram_used_mb, "mem_info_vram_total": vram_total_mb,
+                 "mem_info_gtt_used": gtt_used_mb}
+        if gtt_total_mb is not None:
+            files["mem_info_gtt_total"] = gtt_total_mb
+        for name, mb in files.items():
+            with open(os.path.join(gpu, name), "w") as fh:
+                fh.write(str(int(mb * 1048576)))
+        m = Metrics()
+        m._gpu = gpu
+        return m._once({})
+
+    def test_shared_memory_counts(self):  # 500/512 MB dedicado + 2.7 GB de GTT em 16 GB: ~3.2 de 16.5 GB
+        out = self.snap(500, 512, 2700, 16384)
+        self.assertAlmostEqual(out["VRAM used MB"], 3200, delta=1)
+        self.assertAlmostEqual(out["VRAM total MB"], 16896, delta=1)
+        self.assertLess(out["VRAM used %"], 25)
+        series = {"VRAM used %": [out["VRAM used %"]] * 40, "GPU load %": [70.0] * 40}
+        text = "\n".join(Metrics().findings(series, data([60] * 300), 60))
+        self.assertNotIn("VRAM nearly full", text)
+        self.assertIn("Dominant bottleneck: none found", text)
+
+    def test_really_full_still_bottleneck(self):  # compartilhada quase cheia de verdade continua gargalo
+        out = self.snap(500, 512, 15500, 16384)
+        self.assertGreater(out["VRAM used %"], 90)
+        series = {"VRAM used %": [out["VRAM used %"]] * 40,
+                  "VRAM used MB": [out["VRAM used MB"]] * 40, "VRAM total MB": [out["VRAM total MB"]] * 40}
+        text = "\n".join(Metrics().findings(series, data([60] * 300), 60))
+        self.assertIn("Dominant bottleneck: VRAM", text)
+        self.assertIn("effective, dedicated + shared", text)
+
+    def test_without_gtt_total_falls_back(self):  # sem mem_info_gtt_total: comportamento antigo, sem quebrar
+        out = self.snap(256, 512, 2700)
+        self.assertAlmostEqual(out["VRAM used %"], 50.0, delta=0.1)
+        self.assertAlmostEqual(out["VRAM total MB"], 512, delta=1)
 
 
 if __name__ == "__main__":
