@@ -1,6 +1,7 @@
-# Decky-Sage 0.4.34
+# Decky-Sage 0.4.35
 
-- VRAM corrigida em memória unificada: a conta agora soma a VRAM dedicada com a compartilhada (GTT), usada e total. Antes, aparelhos com carveout pequeno (ex. 512 MB) pareciam estar com a VRAM quase cheia e geravam um gargalo falso.
-- Resposta de ajustes em formato legível, um bloco por item: "Ajustar: parâmetro / De: antes → Para: depois / Por quê: motivo", com linha em branco entre os blocos, nos fluxos de configurações, gargalo e melhorar gráfico.
-- Cronômetro "Sage" maior no overlay do MangoHud durante a medição.
-- Notificação de resposta da IA restaurada: com o painel fechado, o aviso de resposta pronta volta a aparecer.
+- O botão da página do jogo vira "Avaliar: OFF/ON": toque liga o preparo do MangoHud e avisa, sem perguntar o tempo; toque de novo remove a variável do ajuste, restaura as opções de inicialização e avisa. OFF cinza apagado, ON verde realçado, mostrando o estado atual.
+- A seleção de cores do botão saiu das Configurações (a cor agora significa estado). O ajuste de posição nos quatro cantos continua.
+- Melhores configurações ganhou a linha de tempos de medição (20 s, 1, 3, 5 e 10 min), salva para a captura.
+- Fotos em grade 1x2, lado a lado, em Melhores configurações e em Analisar desempenho.
+- Botões dos formulários mais compactos, com menos rolagem.
