@@ -2,11 +2,9 @@ import { routerHook, toaster } from "@decky/api";
 import { afterPatch, appDetailsClasses, createReactTreePatcher, DialogButton, findInReactTree, Focusable, ModalRoot, Router, showModal } from "@decky/ui";
 import { useState } from "react";
 import { mangoStatus } from "./api";
-import { captureLog, measureSecs, newCapture, runningId, sleep, TIME_KEY } from "./capture";
+import { measureSecs, newCapture, runningId, TIME_KEY } from "./capture";
 import { t } from "./i18n";
 import { enableMango, restoreLaunchOptions } from "./launch";
-import { saveMeasure } from "./optimizeData";
-import { loadAnswers } from "./Questionnaire";
 import { GButton, Skin } from "./ui";
 
 /** Botão "Otimizar" na página do jogo: abre com MangoHud, mede e guarda a média (nada é enviado à IA). */
@@ -21,22 +19,13 @@ const toast = (body: string) => toaster.toast({ title: "Decky-Sage", body, durat
 export const buttonOn = () => get(SHOW) !== "0";
 export const setButtonOn = (on: boolean) => set(SHOW, on ? "1" : "0");
 
-const start = async (appid: string, secs: number) => {
-  const mine = newCapture();
+/** Só prepara as opções de inicialização e o tempo: quem abre o jogo é o usuário, e a captura começa no envio do formulário. */
+const start = async (appid: string) => {
   if (Router.MainRunningApp) { toast(t("optRunning")); return; }
   const status = await mangoStatus();
   if ((await enableMango(appid, status.env ?? "", status.script)) !== "ok") { toast(t("cfgFail")); return; }
   set(PENDING, appid);
-  const gameId = (window as any).appStore?.GetAppOverviewByAppID?.(Number(appid))?.m_gameid ?? appid;
-  (window as any).SteamClient.Apps.RunGame(String(gameId), "", -1, 100);
-  for (let i = 0; i < 90 && runningId() !== appid; i++) await sleep(1000);
-  if (runningId() !== appid) { await restoreLaunchOptions(appid); toast(t("optFail")); return; }
-  toast(t("optStarted"));
-  const text = await captureLog(mine, appid, secs, loadAnswers(appid).fps, () => toast(t("capStart").replace("{time}", `${secs / 60} min`)));
-  if (text === null) return;
-  if (!text) { toast(t("optFail")); return; }
-  saveMeasure(appid, { at: Date.now(), secs, text });
-  toast(t("optDone"));
+  toast(t("optReady"));
 };
 
 function StartModal({ appid, closeModal }: { appid: string; closeModal?: () => void }) {
@@ -47,10 +36,10 @@ function StartModal({ appid, closeModal }: { appid: string; closeModal?: () => v
         <b className="px-title">⚡ {t("optimize")}</b>
         <div className="px-hint">{t("optInfo")}</div>
         <Focusable className="px-btnrow g3" {...({ "flow-children": "horizontal" } as any)}>
-          {[180, 300, 600].map((s) => <GButton key={s} on={s === secs} onClick={() => setSecs(s)}>{s / 60} min</GButton>)}
+          {[20, 60, 180, 300, 600].map((s) => <GButton key={s} on={s === secs} onClick={() => setSecs(s)}>{s < 60 ? `${s} s` : `${s / 60} min`}</GButton>)}
         </Focusable>
         <div className="px-qz-row">
-          <GButton on onClick={() => { set(TIME_KEY, String(secs)); closeModal?.(); void start(appid, secs); }}>{t("optStart")}</GButton>
+          <GButton on onClick={() => { set(TIME_KEY, String(secs)); closeModal?.(); void start(appid); }}>{t("optStart")}</GButton>
         </div>
       </Skin>
     </ModalRoot>
@@ -59,19 +48,33 @@ function StartModal({ appid, closeModal }: { appid: string; closeModal?: () => v
 
 function GameButton({ appid }: { appid: string }) {
   if (!buttonOn()) return null;
-  return (
-    <Focusable style={{ position: "absolute", top: 48, right: 24, zIndex: 20 }}>
+  const color = COLORS[buttonColor()];
+  const text = buttonColor() === "white" ? "#111" : "#fff";
+  const corner = buttonCorner();
+  const bottom = corner.startsWith("b");
+  const button = (
+    <Focusable style={{ position: "absolute", zIndex: 20, ...(bottom ? { bottom: 16 } : { top: 48 }), ...(corner.endsWith("l") ? { left: 24 } : { right: 24 }) }}>
       <style>{`
         .px-opt { width: auto !important; min-width: 0 !important; padding: 8px 16px !important; font-weight: 700;
-          background: #7c3aed !important; color: #fff !important; border: 2px solid #fff !important; box-shadow: 0 2px 10px rgba(0,0,0,.6) !important; }
-        .px-opt.gpfocus, .px-opt:hover { background: #fff !important; color: #4c1d95 !important; border-color: #7c3aed !important; }
+          background: ${color} !important; color: ${text} !important; border: 2px solid ${text} !important; box-shadow: 0 2px 10px rgba(0,0,0,.6) !important; }
+        .px-opt.gpfocus, .px-opt:hover { background: ${text} !important; color: ${color} !important; border-color: ${color} !important; }
       `}</style>
-      <DialogButton className="px-opt" onClick={() => showModal(<StartModal appid={appid} />)}>
-        ⚡ {t("optimize")}
-      </DialogButton>
+      <DialogButton className="px-opt" onClick={() => showModal(<StartModal appid={appid} />)}>⚡ {t("optimize")}</DialogButton>
     </Focusable>
   );
+  // o botão entra logo abaixo da capa: nos cantos de baixo, ancora nesse ponto (borda inferior da capa)
+  return bottom ? <div style={{ position: "relative", height: 0, zIndex: 20 }}>{button}</div> : button;
 }
+
+/** Cor e canto do botão, escolhidos em Configurações. */
+export const COLORS: Record<string, string> = { purple: "#7c3aed", blue: "#1d4ed8", green: "#15803d", red: "#b91c1c", orange: "#c2410c", black: "#111111", white: "#ffffff" };
+export const CORNERS = ["tl", "tr", "bl", "br"] as const;
+const COLOR = "decky-sage-opt-color";
+const CORNER = "decky-sage-opt-corner";
+export const buttonColor = () => (COLORS[get(COLOR)] ? get(COLOR) : "purple");
+export const setButtonColor = (c: string) => set(COLOR, c);
+export const buttonCorner = () => ((CORNERS as readonly string[]).includes(get(CORNER)) ? get(CORNER) : "tr");
+export const setButtonCorner = (c: string) => set(CORNER, c);
 
 let patch: any;
 

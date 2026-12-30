@@ -3,7 +3,7 @@ import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
 import { watchLaunch } from "./launch";
-import { loadMeasure, saveMeasure, settingsRequest } from "./optimizeData";
+import { loadMeasure, logSummary, saveMeasure, settingsRequest } from "./optimizeData";
 import { captureLog, measureSecs, newCapture, sleep } from "./capture";
 import { protonInfo } from "./protondb";
 import { lang, langSetting, saveLangSetting, setAiName, t } from "./i18n";
@@ -496,8 +496,8 @@ export const askSettings = async (a: Answers, withShot = false): Promise<boolean
   }
   const shot = withShot && state.shots.length > 0;
   const measured = loadMeasure(runningAppId());
-  const line = `⚙️ ${t("q5ask", { game, device: dev })} · ${a.res} · ${a.fps} fps${a.fg ? ` · ${t("fg")}` : ""}${a.fsr ? " · FSR 4 mod" : ""} · ${t(`p_${a.prio}`)}${measured ? " · 📊" : ""}${shot ? " · 📷" : ""}`;
-  const extra = settingsRequest(game, dev, a, shot, measured, { changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort") });
+  const line = `⚙️ ${t("q5ask", { game, device: dev })} · ${a.res} · ${a.fps} fps${a.fg ? ` · ${t("fg")}` : ""}${a.fsr ? " · FSR 4 mod" : ""} · ${t(`p_${a.prio}`)}${shot ? " · 📷" : ""} · ${logSummary(measured, { log: t("logLabel"), noLog: t("noLog") })}`;
+  const extra = settingsRequest(game, dev, a, shot, measured, { changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort"), log: t("logLabel"), noLog: t("noLog"), reading: t("logReading") });
   const mine = state.shots;
   update({ waitShot: null });
   await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true }, true);

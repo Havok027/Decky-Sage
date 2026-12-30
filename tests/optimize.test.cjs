@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, "..", "src", "optimizeData.t
 const mod = { exports: {} };
 new Function("module", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(mod, mod.exports);
 const { settingsRequest } = mod.exports;
-const l = { changes: "Só mudanças", full: "Lista completa", none: "Nada", spare: "Se sobrar FPS", short: "Se faltar FPS" };
+const l = { changes: "Só mudanças", full: "Lista completa", none: "Nada", spare: "Se sobrar FPS", short: "Se faltar FPS", log: "Log", noLog: "Sem log", reading: "Leitura" };
 const a = { res: "800p", fps: 60, fg: false, fsr: false, up: "none", prio: "qual" };
 
 test("pedido leva a prioridade, o formato e a medição quando existe", () => {
@@ -19,5 +19,7 @@ test("pedido leva a prioridade, o formato e a medição quando existe", () => {
   assert.match(without, /Se sobrar FPS/);
   assert.match(settingsRequest("Valheim", "Legion Go", a, true, { at: 0, secs: 300, text: "FPS: avg 71" }, l), /FPS: avg 71/);
   assert.match(without, /Lista completa/);
+  assert.match(without, /Sem log/);
+  assert.match(settingsRequest("V", "L", a, false, { at: 0, secs: 20, text: "FPS (MangoHud log): avg 71, 1% low 50, x" }, l), /FPS 71 · 1% low 50/);
   assert.match(settingsRequest("Valheim", "Legion Go", a, true, null, l), /ONLY those whose value must change/);
 });

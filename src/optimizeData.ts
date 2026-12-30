@@ -20,7 +20,13 @@ export const PRIORITY: Record<Answers["prio"], string> = {
 };
 
 /** Textos fixos da resposta, já no idioma do plugin (a IA copiava os rótulos em inglês). */
-export interface Labels { changes: string; full: string; none: string; spare: string; short: string }
+export interface Labels { changes: string; full: string; none: string; spare: string; short: string; log: string; noLog: string; reading: string }
+
+/** Resumo do log, escrito pelo plugin (prova de que a medição foi junto). */
+export const logSummary = (m: Measure | null, l: Pick<Labels, "log" | "noLog">): string => {
+  const fps = m?.text.match(/avg (\d+), 1% low (\d+)/);
+  return fps ? `📊 ${l.log}: FPS ${fps[1]} · 1% low ${fps[2]}` : `⚠ ${l.noLog}`;
+};
 
 export const settingsRequest = (game: string, dev: string, a: Answers, shot: boolean, m: Measure | null, l: Labels): string => {
   const base = a.fg ? Math.round(a.fps / 2) : a.fps;
@@ -38,7 +44,7 @@ export const settingsRequest = (game: string, dev: string, a: Answers, shot: boo
       ? "The attached screenshots are the game's settings screen (assume they show what was measured). Compare each visible option with your recommendation and list ONLY those whose value must change, using the on-screen names. Never list an option that stays the same. If a current value is unreadable, do not guess it: omit that option. "
       : "")
     + "Reply ONLY in this plain format, in the reply language, no introduction, explanations or generic warnings. Copy the quoted texts exactly, do not translate them:\n"
-    + `"${shot ? l.changes : l.full}"\n<blank line>\nFPS: <limit>\nTDP: <watts for the current power state> (if plugged in, add the on-battery value)\n<blank line>\n`
+    + `"${shot ? l.changes : l.full}"\n"${logSummary(m, l)}"\n` + (m ? `"${l.reading}:" <one short line: what the log shows (FPS against the target, GPU, CPU, temperature or power limit) and what that allows>\n` : "") + `<blank line>\nFPS: <limit>\nTDP: <watts for the current power state> (if plugged in, add the on-battery value)\n<blank line>\n`
     + (shot ? `<one changed option per line as Name: current value → new value; if none must change, write only "${l.none}">\n` : "<one option per line as Name: value>\n")
     + `<blank line>\n"${l.spare}:" <one change>\n"${l.short}:" <one change>\n`
     + "Add one 'Proton: ...' line only if something should change. This format overrides any other instruction about length or Proton.]";
