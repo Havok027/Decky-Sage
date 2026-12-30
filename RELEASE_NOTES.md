@@ -1,6 +1,5 @@
-# Decky-Sage 0.4.32
+# Decky-Sage 0.4.33
 
-- Critério de parada: o plugin decide o final. Meta atingida ou perto dela (tolerância) conclui a sessão sem chamar a IA, mostrando o antes/depois.
-- Mudança obrigatória só com ganho real ou para corrigir gargalo/temperatura; melhoria opcional vem separada.
-- Trava anti-volta entre rodadas e fases, e limite de 3 verificações para atingir a meta.
-- Botão Melhorar gráfico quando sobra folga: até 3 passos usando a folga como orçamento; se cair abaixo da tolerância, volta só a última mudança e conclui.
+- Temperatura: 90-94 °C com FPS estável no alvo é aceitável. A sessão conclui com aviso, e reduzir alguma configuração ou o TDP para esfriar é opcional.
+- 95 °C ou mais, ou FPS caindo por calor (throttling), pede redução como ajuste necessário.
+- Melhorar gráfico não é oferecido a partir de 90 °C: sem folga térmica, mesmo com folga de FPS.

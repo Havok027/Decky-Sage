@@ -380,12 +380,21 @@ class Metrics:
 
         problems: List[str] = []
         info: List[str] = []
-        hot = False
+        hot = False  # >=90 C sustentado: só vira ação se o FPS cair (throttling) ou passar de 95
+        crit = False  # >=95 C sustentado: reduzir é necessário
         for name in ("CPU temp C", "GPU temp C"):
             v = series.get(name)
-            if v and pct(v, lambda x: x >= 90) >= 10:
+            if not v:
+                continue
+            over90, over95 = pct(v, lambda x: x >= 90), pct(v, lambda x: x >= 95)
+            if over90 >= 10:
                 hot = True
-                problems.append(f"{name}: 90 C or more in {pct(v, lambda x: x >= 90):.0f}% of the measurement (max {max(v):.0f})")
+            if over95 >= 10:
+                crit = True
+                problems.append(f"{name}: 95 C or more in {over95:.0f}% of the measurement (max {max(v):.0f}): reduce settings or TDP")
+            elif over90 >= 10:
+                info.append(f"{name}: 90-94 C sustained (max {max(v):.0f}) is acceptable if FPS is stable; "
+                            "lowering a setting or TDP to cool down is optional, not required")
         fps, ft = data if data else ([], [])
         if fps:
             third = max(1, len(fps) // 3)
@@ -429,7 +438,9 @@ class Metrics:
         # gargalo dominante único, na ordem do que mais limita; resume os achados acima, não os contradiz
         dominant = "none found"
         if hot and fps and avg(fps[:max(1, len(fps) // 3)]) > 0 and avg(fps[-max(1, len(fps) // 3):]) < avg(fps[:max(1, len(fps) // 3)]) * 0.9:
-            dominant = "thermal (hot and FPS falling)"
+            dominant = "thermal (hot and FPS falling: throttling)"
+        elif crit:
+            dominant = "thermal (95 C or more)"
         elif vram_pct and avg(vram_pct) >= 90:
             dominant = f"VRAM (avg {avg(vram_pct):.0f}% used)"
         elif gpu and avg(gpu) >= 95:
@@ -438,8 +449,6 @@ class Metrics:
             dominant = f"CPU (busiest core avg {avg(core):.0f}%)"
         elif power and cap and avg(power) >= cap * 0.95:
             dominant = f"power limit (avg {avg(power):.1f} W at the {cap:.0f} W cap)"
-        elif hot:
-            dominant = "thermal (90 C or more)"
         if not problems:
             problems.append("No bottleneck found: temperatures, load and FPS were stable" + ("" if fps else " (FPS not measured)"))
         return ["Findings computed by the plugin (trust these; do not invent other bottlenecks):",
