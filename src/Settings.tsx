@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import ProviderBar from "./ProviderBar";
 import MessageSettings from "./MessageSettings";
 import { moveTabBy, positionInfo } from "./sidebarPosition";
-import { buttonColor, buttonCorner, buttonOn, COLORS, CORNERS, setButtonColor, setButtonCorner, setButtonOn } from "./otimizar";
+import { buttonCorner, buttonOn, CORNERS, setButtonCorner, setButtonOn } from "./otimizar";
 import { setSidebar, sidebarOn, sidebarSupported } from "./sidebar";
 import { importKey, moveProvider, setEnabled, setKey, setAutoswitch, setHistory, setModel, setSearch, setStyle, testKey } from "./api";
 import { lang, t } from "./i18n";
@@ -69,7 +69,6 @@ export default function Settings() {
   const [general, setGeneral] = useState(true);
   const [side, setSide] = useState(sidebarOn);
   const [optBtn, setOptBtn] = useState(buttonOn);
-  const [color, setColor] = useState(buttonColor);
   const [corner, setCorner] = useState(buttonCorner);
   const [place, setPlace] = useState(positionInfo);
   useEffect(() => {
@@ -133,11 +132,6 @@ export default function Settings() {
           {row(`${t("optButton")}: ${t(optBtn ? "on" : "off")}`, () => { setButtonOn(!optBtn); setOptBtn(!optBtn); })}
           {optBtn && (
             <>
-              <PanelSectionRow>
-                <DropdownItem label={t("optColor")} selectedOption={color}
-                  rgOptions={Object.keys(COLORS).map((c) => ({ data: c, label: t(`c_${c}`) }))}
-                  onChange={(o: any) => { setButtonColor(o.data); setColor(o.data); }} />
-              </PanelSectionRow>
               <PanelSectionRow>
                 <div style={{ width: "100%" }}>
                   <div className="px-label">{t("optCorner")}</div>

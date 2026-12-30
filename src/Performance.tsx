@@ -106,8 +106,12 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
           options={[["none", t("upNone")], ["fsr", t("upFsr")], ["fsr4", t("upFsr4")]]} />
         <Row label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })} options={yesNo} />
         <Row label={t("rTime")} value={secs} onPick={setSecs} cols="g3" options={TIMES.map((s): [number, string] => [s, fmtTime(s)])} />
-        {!!session && !attached.length && session.thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}
-        {attached.map((x, i) => <MsgThumb key={i} thumb={x.thumb} />)}
+        {(!!session?.thumbs.length && !attached.length || !!attached.length) && (
+          <div className="px-shots">
+            {!attached.length && session?.thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}
+            {attached.map((x, i) => <MsgThumb key={i} thumb={x.thumb} />)}
+          </div>
+        )}
         <div className="px-hint">{mismatch ? t("sessRestartNeeded") : hasPhoto ? t("perfSavedShots", { date: session ? new Date(session.at).toLocaleDateString() : "" }) : t("perfNeedShot")}</div>
         {!!session?.done && (
           <div className="px-hint">{t("sessDoneState", { date: new Date(session.done.at).toLocaleDateString() })}

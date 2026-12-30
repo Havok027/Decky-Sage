@@ -1,9 +1,10 @@
 import { Focusable, ModalRoot, showModal } from "@decky/ui";
 import { useState } from "react";
 import { t } from "./i18n";
-import { loadMeasure } from "./optimizeData";
+import { loadMeasure, loadSession } from "./optimizeData";
+import { TIME_KEY } from "./capture";
 import { type Answers, DEFAULT_ANSWERS } from "./types";
-import { GButton, Skin } from "./ui";
+import { GButton, MsgThumb, Skin } from "./ui";
 import { deviceName, queueSettings, runningAppId, runningGame, useChat } from "./useChat";
 
 const horizontal = { "flow-children": "horizontal" } as any;
@@ -40,9 +41,16 @@ export function Row<T extends string | number | boolean>({ label, value, options
   );
 }
 
+const TIMES = [20, 60, 180, 300, 600];
+const savedSecs = (): number => { try { const n = Number(localStorage.getItem(TIME_KEY)); return TIMES.includes(n) ? n : 300; } catch { return 300; } };
+
 function QuestionnaireModal({ game, device, closeModal }: { game: string; device: string; closeModal?: () => void }) {
-  const [a, setA] = useState<Answers>(() => loadAnswers(runningAppId()));
-  const { pending } = useChat();
+  const appid = runningAppId();
+  const [a, setA] = useState<Answers>(() => loadAnswers(appid));
+  const [secs, setSecs] = useState(savedSecs);
+  const { pending, shots } = useChat();
+  const attached = shots.filter((x) => x.photo);
+  const thumbs = attached.length ? attached.map((x) => x.thumb) : loadSession(appid)?.thumbs ?? [];
   const yesNo: Array<[boolean, string]> = [[true, t("yes")], [false, t("no")]];
   return (
     <ModalRoot closeModal={closeModal} onCancel={closeModal}>
@@ -57,10 +65,13 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
         <Row label={t("rFsr")} value={a.fsr} onPick={(fsr) => setA({ ...a, fsr, up: fsr ? "fsr4" : "none" })} options={yesNo} />
         <Row label={t("rPrio")} value={a.prio} onPick={(prio) => setA({ ...a, prio })}
           cols="g2" options={[["perf", t("p_perf")], ["bal", t("p_bal")], ["qual", t("p_qual")], ["bat", t("p_bat")]]} />
-        <div className="px-hint">{loadMeasure(runningAppId()) ? t("hasMeasure") : t("noMeasure")}</div>
+        <Row label={t("rTime")} value={secs} onPick={setSecs} cols="g3"
+          options={TIMES.map((s): [number, string] => [s, s < 60 ? `${s} s` : `${s / 60} min`])} />
+        {!!thumbs.length && <div className="px-shots">{thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}</div>}
+        <div className="px-hint">{loadMeasure(appid) ? t("hasMeasure") : t("noMeasure")}</div>
         <div className="px-hint">{t("shotHelps")}</div>
         <div className="px-qz-row">
-          <GButton on disabled={!!pending} onClick={() => { saveAnswers(a, runningAppId()); queueSettings(a); closeModal?.(); }}>{t("send")}</GButton>
+          <GButton on disabled={!!pending} onClick={() => { saveAnswers(a, appid); try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ } queueSettings(a); closeModal?.(); }}>{t("send")}</GButton>
         </div>
       </Skin>
     </ModalRoot>

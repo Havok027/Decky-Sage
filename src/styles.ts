@@ -21,7 +21,7 @@ export const CSS_ALL = `
 .px-full { margin-top: 40px; height: calc(100vh - 80px); box-sizing: border-box; padding: 4px 16px; display: flex;
   flex-direction: column; gap: 8px; overflow: hidden; background: #12141f; }
 .px-scroll { height: calc(100vh - 190px); overflow-y: auto; padding: 4px 16px 36px; box-sizing: border-box; }
-.px-modal { width: 100%; box-sizing: border-box; padding: 4px 6px; display: flex; flex-direction: column; gap: 10px; }
+.px-modal { --px-h: 36px; width: 100%; box-sizing: border-box; padding: 4px 6px; display: flex; flex-direction: column; gap: 8px; }
 .px-modal-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin-top: 6px; }
 
 /* ---- botão padrão (GButton): fundo escuro, borda em degradê, altura fixa ---- */
@@ -35,7 +35,13 @@ export const CSS_ALL = `
 .px-own svg { font-size: 13px; opacity: .85; flex: none; }
 .px-full .px-own { width: auto !important; min-width: 0 !important; height: auto !important; min-height: 30px; margin: 0 !important;
   padding: 2px 12px !important; font-size: 11px !important; }
-.px-modal .px-own.px-opt { min-height: var(--px-h); height: auto; padding: 8px 14px; white-space: normal;
+.px-modal .px-own { font-size: 13px; }
+.px-modal .px-hint { padding: 2px 8px 6px; }
+.px-modal .px-label { margin-bottom: 4px; }
+.px-shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.px-shots .px-msg-thumb-btn { display: block; margin: 0; }
+.px-shots .px-msg-thumb { width: 100%; margin: 0; }
+.px-modal .px-own.px-opt { min-height: var(--px-h); height: auto; padding: 6px 12px; white-space: normal;
   justify-content: flex-start; text-align: left; border-radius: var(--px-r); }
 .px-glow { background: linear-gradient(#171a33, #171a33) padding-box, linear-gradient(90deg, #4b6bff, #b45cff) border-box !important;
   border: 2px solid transparent !important; border-radius: 14px !important; color: #fff !important;
