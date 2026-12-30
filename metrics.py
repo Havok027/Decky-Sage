@@ -1,6 +1,8 @@
 import asyncio
 import glob
+import math
 import os
+import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -57,6 +59,7 @@ class Metrics:
         self._gpu = ""
         self._hw: Dict[str, List[str]] = {}
         self._bat = ""
+        self.timer_error = ""  # último erro ao escrever o cronômetro (visível no status/medição, não silencioso)
 
     def _discover(self) -> None:
         if self._found:
@@ -79,6 +82,9 @@ class Metrics:
                         pass
             vram = _num(self._gpu + "/mem_info_vram_used")
             out["VRAM used MB"] = vram / 1048576 if vram is not None else None
+            vtotal = _num(self._gpu + "/mem_info_vram_total")
+            out["VRAM total MB"] = vtotal / 1048576 if vtotal else None
+            out["VRAM used %"] = 100.0 * vram / vtotal if vram is not None and vtotal else None
             gtt = _num(self._gpu + "/mem_info_gtt_used")
             out["GTT used MB"] = gtt / 1048576 if gtt is not None else None
         for name in ("k10temp", "coretemp", "zenpower"):
@@ -169,7 +175,7 @@ class Metrics:
         env = f"MANGOHUD_CONFIG=output_folder={folder},autostart_log=1"
         script = self._script(folder)
         return {"script": script, "found": bool(files), "path": max(files, key=os.path.getmtime) if files else "", "cmd": f"{env} mangohud %command%",
-                "env": env, "folder": folder, "launched": self._launched(folder)}
+                "env": env, "folder": folder, "launched": self._launched(folder), "timer_error": self.timer_error}
 
     def _script(self, folder: str) -> str:
         """Wrapper curto (~/.dsmango): comandos de inicialização grandes não precisam carregar o MangoHud inteiro."""
@@ -179,8 +185,12 @@ class Metrics:
         body = ("#!/bin/sh\n"
                 f'export MANGOHUD_CONFIG="${{MANGOHUD_CONFIG:+$MANGOHUD_CONFIG,}}output_folder={folder},autostart_log=1"\n'
                 'exec mangohud "$@"\n')
-        # cronômetro na tela: o MangoHud só mostra "exec" com legacy_layout=0, por isso os itens vêm listados
-        hud = f",legacy_layout=0,gpu_stats,gpu_temp,cpu_stats,cpu_temp,ram,fps,frametime,custom_text=Sage,exec=cat {self.timer_path()}"
+        # cronômetro na tela: o MangoHud só mostra "exec" com legacy_layout=0, por isso os itens vêm listados.
+        # O MANGOHUD_CONFIG separa itens por vírgula e o exec roda via shell: caminho com espaço/vírgula/aspas
+        # quebraria a config inteira, então nesse caso fica só o marcador "Sage" (fallback seguro).
+        timer = self.timer_path()
+        exec_part = f",exec=cat {timer}" if re.fullmatch(r"[A-Za-z0-9/._-]+", timer) else ""
+        hud = f",legacy_layout=0,gpu_stats,gpu_temp,cpu_stats,cpu_temp,ram,fps,frametime,custom_text=Sage{exec_part}"
         body = body.replace('autostart_log=1"', f'autostart_log=1{hud}"')
         try:
             if _read(path) != body.strip():
@@ -190,20 +200,30 @@ class Metrics:
             os.chown(path, st.st_uid, st.st_gid)
             os.chmod(path, 0o755)
             return path
-        except OSError:
+        except OSError as err:
+            self.timer_error = f"wrapper: {err}"
             return ""
 
     def timer_path(self) -> str:
         return os.path.join(self.folder(), "sage_timer.txt")
 
-    def set_timer(self, text: str) -> None:
-        """Texto lido pelo MangoHud; vazio esconde o cronômetro."""
+    def set_timer(self, text: str) -> bool:
+        """Texto lido pelo MangoHud; vazio esconde o cronômetro. Cria a pasta antes (o jogo pode não ter
+        criado ainda) e guarda o erro em timer_error em vez de engolir: sem isso o relógio some sem pista."""
         try:
+            folder = self.folder()
+            os.makedirs(folder, exist_ok=True)
+            if self.home:  # Decky roda como root; a pasta precisa ser do usuário para o jogo gravar o log
+                st = os.stat(self.home)
+                os.chown(folder, st.st_uid, st.st_gid)
             with open(self.timer_path(), "w", encoding="utf-8") as fh:
                 fh.write(text)
             os.chmod(self.timer_path(), 0o644)
-        except OSError:
-            pass
+            self.timer_error = ""
+            return True
+        except OSError as err:
+            self.timer_error = f"timer: {err}"
+            return False
 
     def _launched(self, folder: str) -> bool:
         """Algum processo foi aberto com o nosso MANGOHUD_CONFIG? (o jogo foi reiniciado com o comando)"""
@@ -275,6 +295,14 @@ class Metrics:
             rows = [r.split(",") for r in tail if r and not r.startswith("fps,") and r.count(",") >= len(cols) - 1 and r.split(",")[iel].replace(".", "", 1).isdigit()]
             end = float(rows[-1][iel])
             rows = [r for r in rows if end - float(r[iel]) <= window * 1e9]
+            if len(rows) >= 10:
+                # descarta a janela inicial da medição (loading/shader compile): 10% do trecho, no máx. 10 s
+                span = (end - float(rows[0][iel])) / 1e9
+                cut = min(10.0, span * 0.1)
+                if cut > 0:
+                    kept = [r for r in rows if float(r[iel]) - float(rows[0][iel]) >= cut * 1e9]
+                    if len(kept) >= 10:
+                        rows = kept
             if len(rows) < 10:
                 return None
             ft = [float(r[ift]) for r in rows]
@@ -300,6 +328,20 @@ class Metrics:
         return out
 
     @staticmethod
+    def _fg_estimate(ft: List[float]) -> str:
+        """Frame generation pelo padrão de frametimes: pares alternados longo/curto (quadro real + gerado
+        quase instantâneo). É estimativa a partir do log, não leitura do jogo; sem padrão, nada é afirmado."""
+        pairs = [(ft[i], ft[i + 1]) for i in range(0, len(ft) - 1, 2)]
+        fg = [(a, b) for a, b in pairs if max(a, b) > 8 and min(a, b) < 0.4 * max(a, b)]
+        if len(pairs) < 30 or len(fg) < 0.3 * len(pairs):
+            return ""
+        base_ms = sum(a + b for a, b in fg) / len(fg)
+        if base_ms <= 0:
+            return ""
+        base = 1000 / base_ms
+        return f"; frame generation pattern (estimate): base ~{base:.0f} fps, generated total ~{2 * base:.0f} fps"
+
+    @staticmethod
     def _fps_text(data: Optional[Tuple[List[float], List[float]]]) -> str:
         if not data:
             return ""
@@ -308,9 +350,14 @@ class Metrics:
         low = 1000 / fts[min(len(fts) - 1, int(len(fts) * 0.99))]
         low01 = 1000 / fts[min(len(fts) - 1, int(len(fts) * 0.999))]
         third = max(1, len(fps) // 3)
+        mean_ft = sum(ft) / len(ft)
+        variance = sum((x - mean_ft) ** 2 for x in ft) / len(ft)
+        median = fts[len(fts) // 2]
+        peaks = sum(1 for x in ft if x > 2 * median and x > 25)
         return (f"FPS (MangoHud log): avg {1000 * len(ft) / sum(ft):.0f}, 1% low {low:.0f}, 0.1% low {low01:.0f}, "
-                f"min {min(fps):.0f}, max {max(fps):.0f}; first third avg {sum(fps[:third]) / third:.0f} -> last third "
-                f"{sum(fps[-third:]) / third:.0f} ({len(fps)} frames)")
+                f"min {min(fps):.0f}, max {max(fps):.0f}; frametime avg {mean_ft:.1f} ms, variance {variance:.1f} ms^2 "
+                f"(std {math.sqrt(variance):.1f} ms), stutter peaks {peaks}; first third avg {sum(fps[:third]) / third:.0f} -> last third "
+                f"{sum(fps[-third:]) / third:.0f} ({len(fps)} frames){Metrics._fg_estimate(ft)}")
 
     def _mango(self, since: float, window: float) -> str:
         """FPS e 1% low do log mais recente do MangoHud (só existe se o log estiver ligado)."""
@@ -376,9 +423,27 @@ class Metrics:
             problems.append(f"RAM nearly full: avg {avg(ram):.1f} of {total:.0f} GB")
         if swap and max(swap) >= 0.5:
             problems.append(f"Swap in use (up to {max(swap):.1f} GB)")
+        vram_pct = series.get("VRAM used %")
+        if vram_pct and (avg(vram_pct) >= 90 or max(vram_pct) >= 97):
+            problems.append(f"VRAM nearly full: avg {avg(vram_pct):.0f}% of the total (max {max(vram_pct):.0f}%)")
+        # gargalo dominante único, na ordem do que mais limita; resume os achados acima, não os contradiz
+        dominant = "none found"
+        if hot and fps and avg(fps[:max(1, len(fps) // 3)]) > 0 and avg(fps[-max(1, len(fps) // 3):]) < avg(fps[:max(1, len(fps) // 3)]) * 0.9:
+            dominant = "thermal (hot and FPS falling)"
+        elif vram_pct and avg(vram_pct) >= 90:
+            dominant = f"VRAM (avg {avg(vram_pct):.0f}% used)"
+        elif gpu and avg(gpu) >= 95:
+            dominant = f"GPU (avg load {avg(gpu):.0f}%)"
+        elif core and avg(core) >= 90 and (not gpu or avg(gpu) < 90):
+            dominant = f"CPU (busiest core avg {avg(core):.0f}%)"
+        elif power and cap and avg(power) >= cap * 0.95:
+            dominant = f"power limit (avg {avg(power):.1f} W at the {cap:.0f} W cap)"
+        elif hot:
+            dominant = "thermal (90 C or more)"
         if not problems:
             problems.append("No bottleneck found: temperatures, load and FPS were stable" + ("" if fps else " (FPS not measured)"))
-        return ["Findings computed by the plugin (trust these; do not invent other bottlenecks):"] + [f"- {x}" for x in problems + info]
+        return ["Findings computed by the plugin (trust these; do not invent other bottlenecks):",
+                f"- Dominant bottleneck: {dominant}"] + [f"- {x}" for x in problems + info]
 
     def runtime_info(self, appid: str) -> str:
         """Proton em uso pelo jogo aberto, flags de lançamento e versões instaladas."""
@@ -451,16 +516,23 @@ class Metrics:
                 self.set_timer(f"{left // 60:02d}:{left % 60:02d}")
             await asyncio.sleep(1)
             if cancelled():
-                if timer:
-                    self.set_timer("")
+                # quem cancela limpa o cronômetro (main.cancel_measure): limpar aqui poderia apagar o
+                # cronômetro de uma medição nova que já começou no lugar desta
                 return None
             snap = await asyncio.to_thread(self._once, prev)
             prev = await asyncio.to_thread(_stat)
             for key, val in snap.items():
                 if val is not None:
                     series.setdefault(key, []).append(val)
+        # descarta a janela inicial das amostras do sistema também (loading/shader compile)
+        drop = min(10, seconds // 10) if seconds >= 30 else 0
+        if drop:
+            series = {k: v[drop:] for k, v in series.items() if len(v) > drop}
         lines = [_summary(k, v) for k, v in series.items()]
-        lines.insert(0, f"Measured over {seconds} s ({len(next(iter(series.values()), []))} samples, 1 per second)")
+        lines.insert(0, f"Measured over {seconds} s ({len(next(iter(series.values()), []))} samples, 1 per second"
+                        + (f", first {drop} s discarded as loading/shader window" if drop else "") + ")")
+        if timer and self.timer_error:
+            lines.append(f"Timer warning: could not write the MangoHud timer ({self.timer_error})")
         status = _read(self._bat + "/status") if self._bat else ""
         if status:
             lines.append(f"Battery status: {status}")
