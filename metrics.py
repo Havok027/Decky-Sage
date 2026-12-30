@@ -179,6 +179,9 @@ class Metrics:
         body = ("#!/bin/sh\n"
                 f'export MANGOHUD_CONFIG="${{MANGOHUD_CONFIG:+$MANGOHUD_CONFIG,}}output_folder={folder},autostart_log=1"\n'
                 'exec mangohud "$@"\n')
+        # cronômetro na tela: o MangoHud só mostra "exec" com legacy_layout=0, por isso os itens vêm listados
+        hud = f",legacy_layout=0,gpu_stats,gpu_temp,cpu_stats,cpu_temp,ram,fps,frametime,custom_text=Sage,exec=cat {self.timer_path()}"
+        body = body.replace('autostart_log=1"', f'autostart_log=1{hud}"')
         try:
             if _read(path) != body.strip():
                 with open(path, "w", encoding="utf-8") as fh:
@@ -189,6 +192,18 @@ class Metrics:
             return path
         except OSError:
             return ""
+
+    def timer_path(self) -> str:
+        return os.path.join(self.folder(), "sage_timer.txt")
+
+    def set_timer(self, text: str) -> None:
+        """Texto lido pelo MangoHud; vazio esconde o cronômetro."""
+        try:
+            with open(self.timer_path(), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.chmod(self.timer_path(), 0o644)
+        except OSError:
+            pass
 
     def _launched(self, folder: str) -> bool:
         """Algum processo foi aberto com o nosso MANGOHUD_CONFIG? (o jogo foi reiniciado com o comando)"""
@@ -405,16 +420,21 @@ class Metrics:
                 return f"{max(a, b)}x{min(a, b)}"
         return ""
 
-    async def sample(self, seconds: int, cancelled: Callable[[], bool], target: int = 0) -> Optional[str]:
+    async def sample(self, seconds: int, cancelled: Callable[[], bool], target: int = 0, timer: bool = False) -> Optional[str]:
         """Texto com média/mín/máx de cada métrica, ou None se for cancelado."""
         await asyncio.to_thread(self._discover)
         await asyncio.to_thread(self.prune_logs)
         start = time.time()
         prev = await asyncio.to_thread(_stat)
         series: Dict[str, List[float]] = {}
-        for _ in range(seconds):
+        for i in range(seconds):
+            if timer:
+                left = seconds - i
+                self.set_timer(f"{left // 60:02d}:{left % 60:02d}")
             await asyncio.sleep(1)
             if cancelled():
+                if timer:
+                    self.set_timer("")
                 return None
             snap = await asyncio.to_thread(self._once, prev)
             prev = await asyncio.to_thread(_stat)
@@ -426,6 +446,8 @@ class Metrics:
         status = _read(self._bat + "/status") if self._bat else ""
         if status:
             lines.append(f"Battery status: {status}")
+        if timer:
+            self.set_timer("OK")
         data = await asyncio.to_thread(self._mango_data, start, seconds)
         lines.append(self._fps_text(data) or "FPS: not measured")
         lines += self.findings(series, data, target)

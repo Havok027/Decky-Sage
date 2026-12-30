@@ -168,7 +168,10 @@ class Plugin:
         if not self._metrics:
             return ""
         self._measure_gen = mine = getattr(self, "_measure_gen", 0) + 1
-        block = await self._metrics.sample(max(1, min(int(seconds), 600)), lambda: mine != self._measure_gen, int(target or 0))
+        self._metrics.set_timer("")  # o cronômetro só aparece quando a captura começa
+        block = await self._metrics.sample(max(1, min(int(seconds), 600)), lambda: mine != self._measure_gen, int(target or 0), timer=True)
+        if block:  # o "OK" do cronômetro some depois de alguns segundos
+            asyncio.get_running_loop().call_later(10, self._metrics.set_timer, "")
         return block or ""
 
     async def cancel_measure(self) -> None:
