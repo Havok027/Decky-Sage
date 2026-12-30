@@ -78,6 +78,7 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
           <div className="px-msg system">
             <div className="px-sys">
               {t("waitShot")}
+              <br />{t("onlyChanges")}
               {waitShot!.mango && <><br />{t("capHint")}</>}
               <GButton wide disabled={shooting || shots.length >= MAX_SHOTS} onClick={() => void toggleShot()}>📷 {t("print")} ({shots.length}/{MAX_SHOTS})</GButton>
               <GButton wide on disabled={shooting || !shots.length} onClick={() => void confirmSettings(true)}>{t("send")}</GButton>

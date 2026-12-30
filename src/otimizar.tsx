@@ -61,7 +61,12 @@ function GameButton({ appid }: { appid: string }) {
   if (!buttonOn()) return null;
   return (
     <Focusable style={{ position: "absolute", top: 48, right: 24, zIndex: 20 }}>
-      <DialogButton style={{ width: "auto", minWidth: 0, padding: "8px 14px" }} onClick={() => showModal(<StartModal appid={appid} />)}>
+      <style>{`
+        .px-opt { width: auto !important; min-width: 0 !important; padding: 8px 16px !important; font-weight: 700;
+          background: #7c3aed !important; color: #fff !important; border: 2px solid #fff !important; box-shadow: 0 2px 10px rgba(0,0,0,.6) !important; }
+        .px-opt.gpfocus, .px-opt:hover { background: #fff !important; color: #4c1d95 !important; border-color: #7c3aed !important; }
+      `}</style>
+      <DialogButton className="px-opt" onClick={() => showModal(<StartModal appid={appid} />)}>
         ⚡ {t("optimize")}
       </DialogButton>
     </Focusable>

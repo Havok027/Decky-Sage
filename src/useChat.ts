@@ -497,7 +497,7 @@ export const askSettings = async (a: Answers, withShot = false): Promise<boolean
   const shot = withShot && state.shots.length > 0;
   const measured = loadMeasure(runningAppId());
   const line = `⚙️ ${t("q5ask", { game, device: dev })} · ${a.res} · ${a.fps} fps${a.fg ? ` · ${t("fg")}` : ""}${a.fsr ? " · FSR 4 mod" : ""} · ${t(`p_${a.prio}`)}${measured ? " · 📊" : ""}${shot ? " · 📷" : ""}`;
-  const extra = settingsRequest(game, dev, a, shot, measured);
+  const extra = settingsRequest(game, dev, a, shot, measured, { changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort") });
   const mine = state.shots;
   update({ waitShot: null });
   await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true }, true);
