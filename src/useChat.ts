@@ -1,8 +1,10 @@
 import { addEventListener, removeEventListener, toaster } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
-import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider } from "./api";
+import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
 import { watchLaunch } from "./launch";
+import { loadMeasure, saveMeasure, settingsRequest } from "./optimizeData";
+import { captureLog, measureSecs, newCapture, sleep } from "./capture";
 import { protonInfo } from "./protondb";
 import { lang, langSetting, saveLangSetting, setAiName, t } from "./i18n";
 import type { Answers, ModelInfo, Msg } from "./types";
@@ -20,7 +22,7 @@ function loadSpoiler(): boolean {
 /** Estado único do chat, compartilhado entre o menu rápido e a tela cheia. */
 export const MAX_SHOTS = 4;
 interface Shot { thumb: string; photo: string }
-let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string } | null };
+let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string; mango?: boolean } | null, capture: "" as "" | "warmup" | "measure" };
 const subscribers = new Set<() => void>();
 const update = (patch: Partial<typeof state>) => {
   state = { ...state, ...patch };
@@ -238,6 +240,8 @@ const launchWatcher = setInterval(() => {
 
 /** Chamado quando o plugin é descarregado. */
 export const disposeChat = () => {
+  newCapture();
+  held = null;
   clearInterval(launchWatcher);
   if (poller) clearInterval(poller);
   poller = undefined;
@@ -409,15 +413,70 @@ export const analyzePerformance = async (sym: string, a: Answers, secs = 60) => 
   await submit({ question: line, audio: 0, shots: [], extra, metrics: secs, proton: true, target: a.fps }, true);
 };
 
-const PRIO = { bat: "battery life", bal: "a balance of performance and battery", perf: "maximum performance" };
+const PRIO = { bat: "battery life", bal: "a balance of performance and battery", perf: "maximum performance", qual: "visual quality" };
 
-/** Questionário respondido: fica guardado no chat até o usuário abrir a tela do jogo e tocar em OK. */
-export const queueSettings = (a: Answers) => update({ waitShot: { a, chat: chatKey() }, quick: false });
+/** Questionário respondido: fica no chat enquanto o usuário junta os prints (vale sempre, mesmo com "Vários prints" desligado). */
+export const queueSettings = (a: Answers) => {
+  if (state.capture) return;
+  update({ waitShot: { a, chat: chatKey() }, quick: false });
+  if (viewing() || !runningAppId()) return;
+  void mangoActive().then((mango) => { if (mango && state.waitShot?.a === a) update({ waitShot: { ...state.waitShot, mango } }); }).catch(() => {});
+};
+
+export const cancelSettings = async () => {
+  if (state.pending || state.capture) return;
+  update({ waitShot: null, shots: [] });
+  await discardShot().catch(() => {});
+};
+
+type Wait = NonNullable<typeof state.waitShot>;
+let held: { wait: Wait; shots: Shot[] } | null = null; // formulário e prints durante a captura
+
+const giveBack = () => {
+  if (held) update({ capture: "", waitShot: held.wait, shots: held.shots });
+  held = null;
+};
+
+export const cancelCapture = () => {
+  if (!state.capture) return;
+  newCapture();
+  void cancelMeasure().catch(() => {});
+  giveBack();
+};
+
+/** MangoHud ativo: avisa, espera 2 min, captura o log e só então envia à IA. */
+const captureThenAsk = async (wait: Wait) => {
+  const mine = newCapture();
+  const appid = runningAppId();
+  const secs = measureSecs();
+  held = { wait, shots: state.shots };
+  update({ waitShot: null, shots: [], capture: "warmup" });
+  Navigation.CloseSideMenus();
+  notify("capWarn", undefined, { time: fmtTime(secs) });
+  const text = await captureLog(mine, appid, secs, wait.a.fps, () => { update({ capture: "measure" }); notify("capStart", undefined, { time: fmtTime(secs) }); });
+  if (text === null) { if (held?.wait === wait) giveBack(); return; }
+  if (text) saveMeasure(appid, { at: Date.now(), secs, text });
+  while (held?.wait === wait && (state.pending || state.shooting || state.recording)) await sleep(1000); // não atropela outra mensagem
+  if (held?.wait !== wait) return; // cancelada
+  if (!text || chatKey() !== wait.chat) { giveBack(); notify("capFail"); return; }
+  update({ capture: "", shots: held.shots });
+  held = null;
+  const before = state.messages.length;
+  await askSettings(wait.a, true);
+  if (state.messages.length === before && !retry) update({ waitShot: wait });
+};
 
 /** Botões do aviso no chat. Se o print ou o envio falhar, o formulário continua guardado. */
 export const confirmSettings = async (withShot: boolean) => {
   const wait = state.waitShot;
-  if (!wait || state.pending || state.shooting || state.recording) return;
+  if (!wait || state.pending || state.shooting || state.recording || state.capture) return;
+  const mango = !viewing() && !!runningAppId() && await mangoActive().catch(() => false);
+  if (state.waitShot !== wait || state.capture) return; // segundo toque
+  if (mango) {
+    if (!withShot || !state.shots.length) { update({ waitShot: { ...wait, mango: true } }); return; } // com captura, o print é necessário
+    await captureThenAsk(wait);
+    return;
+  }
   const before = state.messages.length;
   if (!(await askSettings(wait.a, withShot))) return;
   if (state.messages.length === before && !retry) update({ waitShot: wait });
@@ -436,19 +495,9 @@ export const askSettings = async (a: Answers, withShot = false): Promise<boolean
     if (!(await attachShot())) return false;
   }
   const shot = withShot && state.shots.length > 0;
-  const line = `⚙️ ${t("q5ask", { game, device: dev })} · ${a.res} · ${a.fps} fps${a.fg ? ` · ${t("fg")}` : ""}${a.fsr ? " · FSR 4 mod" : ""} · ${t(`p_${a.prio}`)}${shot ? " · 📷" : ""}`;
-  const base = a.fg ? Math.round(a.fps / 2) : a.fps;
-  const extra = `[Settings request. Game: ${game}. Device: ${dev}. Game render resolution: ${a.res}. Target FPS: ${a.fps}. `
-    + (a.fg
-      ? `Frame generation: YES, so tell the user to lock the game at ${base} fps base (frame generation brings it to ${a.fps}); if the base is below 30 fps, warn it is not recommended. `
-      : "Frame generation: no. ")
-    + `FSR 4 mod: ${a.fsr ? "yes, the user has it enabled" : "no"}. Priority: ${PRIO[a.prio]}. `
-    + (shot
-      ? "The attached screenshot is the game's settings screen: read the options and current values you can see and recommend a value for EACH visible option; "
-        + "if an option you would change is not visible, say it may be on another page of the menu. "
-      : "")
-    + "Recommend in-game graphics settings and the FPS limit, and ALWAYS state a suggested TDP in watts for the current power state in the Device line "
-    + "(if plugged in, the device may allow a higher TDP: also give the on-battery value). Keep it short.]";
+  const measured = loadMeasure(runningAppId());
+  const line = `⚙️ ${t("q5ask", { game, device: dev })} · ${a.res} · ${a.fps} fps${a.fg ? ` · ${t("fg")}` : ""}${a.fsr ? " · FSR 4 mod" : ""} · ${t(`p_${a.prio}`)}${measured ? " · 📊" : ""}${shot ? " · 📷" : ""}`;
+  const extra = settingsRequest(game, dev, a, shot, measured);
   const mine = state.shots;
   update({ waitShot: null });
   await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true }, true);
@@ -458,6 +507,7 @@ export const askSettings = async (a: Answers, withShot = false): Promise<boolean
 
 export const clearChat = async () => {
   if (state.pending) return;
+  cancelCapture();
   await clearHistory(activeChat);
   update({ exhausted: "", waitShot: null, messages: [], audio: 0, shots: [], waitMsg: null, recording: false, quota: "" });
   retry = null;

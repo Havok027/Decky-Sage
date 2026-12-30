@@ -8,7 +8,7 @@ import { pretty } from "./models";
 import Shortcuts from "./Shortcuts";
 import { GButton, MsgThumb } from "./ui";
 import SettingsModal from "./SettingsModal";
-import { chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, listen, MAX_SHOTS, sendWaiting, toggleShot, useChat } from "./useChat";
+import { cancelCapture, cancelSettings, chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, listen, MAX_SHOTS, sendWaiting, toggleShot, useChat } from "./useChat";
 
 const systemText = (s: Msg["sys"]): string => {
   if (!s) return "";
@@ -22,7 +22,7 @@ const systemText = (s: Msg["sys"]): string => {
 export default function ChatList({ messages, pending, pendingThumbs = [], game = "", quick = false }: { messages: Msg[]; pending: string; pendingThumbs?: string[]; game?: string; quick?: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const { quota, exhausted, waitShot, waitMsg, shots, shooting } = useChat();
+  const { quota, exhausted, waitShot, waitMsg, shots, shooting, capture } = useChat();
   const queued = !!waitMsg && waitMsg.chat === chatKey();
   const waiting = !!waitShot && waitShot.chat === chatKey();
 
@@ -78,8 +78,19 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
           <div className="px-msg system">
             <div className="px-sys">
               {t("waitShot")}
-              <GButton wide on disabled={shooting} onClick={() => void confirmSettings(true)}>📷 {t("okBtn")}</GButton>
-              <GButton wide disabled={shooting} onClick={() => void confirmSettings(false)}>{t("noShot")}</GButton>
+              {waitShot!.mango && <><br />{t("capHint")}</>}
+              <GButton wide disabled={shooting || shots.length >= MAX_SHOTS} onClick={() => void toggleShot()}>📷 {t("print")} ({shots.length}/{MAX_SHOTS})</GButton>
+              <GButton wide on disabled={shooting || !shots.length} onClick={() => void confirmSettings(true)}>{t("send")}</GButton>
+              {!waitShot!.mango && <GButton wide disabled={shooting} onClick={() => void confirmSettings(false)}>{t("noShot")}</GButton>}
+              <GButton wide onClick={() => void cancelSettings()}>{t("cancelMsg")}</GButton>
+            </div>
+          </div>
+        )}
+        {capture && (
+          <div className="px-msg system">
+            <div className="px-sys">
+              {t(capture === "warmup" ? "capWaiting" : "capRunning")}
+              <GButton wide onClick={cancelCapture}>{t("cancelMsg")}</GButton>
             </div>
           </div>
         )}

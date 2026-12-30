@@ -1,6 +1,7 @@
 import { Focusable, ModalRoot, showModal } from "@decky/ui";
 import { useState } from "react";
 import { t } from "./i18n";
+import { loadMeasure } from "./optimizeData";
 import { type Answers, DEFAULT_ANSWERS } from "./types";
 import { GButton, Skin } from "./ui";
 import { deviceName, queueSettings, runningAppId, runningGame, useChat } from "./useChat";
@@ -55,7 +56,9 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
         <Row label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })} options={yesNo} />
         <Row label={t("rFsr")} value={a.fsr} onPick={(fsr) => setA({ ...a, fsr, up: fsr ? "fsr4" : "none" })} options={yesNo} />
         <Row label={t("rPrio")} value={a.prio} onPick={(prio) => setA({ ...a, prio })}
-          options={[["bat", t("p_bat")], ["bal", t("p_bal")], ["perf", t("p_perf")]]} />
+          cols="g2" options={[["perf", t("p_perf")], ["bal", t("p_bal")], ["qual", t("p_qual")], ["bat", t("p_bat")]]} />
+        <div className="px-hint">{loadMeasure(runningAppId()) ? t("hasMeasure") : t("noMeasure")}</div>
+        <div className="px-hint">{t("shotHelps")}</div>
         <div className="px-qz-row">
           <GButton on disabled={!!pending} onClick={() => { saveAnswers(a, runningAppId()); queueSettings(a); closeModal?.(); }}>{t("send")}</GButton>
         </div>
