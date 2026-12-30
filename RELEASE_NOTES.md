@@ -1,5 +1,6 @@
-# Decky-Sage 0.4.33
+# Decky-Sage 0.4.34
 
-- Temperatura: 90-94 °C com FPS estável no alvo é aceitável. A sessão conclui com aviso, e reduzir alguma configuração ou o TDP para esfriar é opcional.
-- 95 °C ou mais, ou FPS caindo por calor (throttling), pede redução como ajuste necessário.
-- Melhorar gráfico não é oferecido a partir de 90 °C: sem folga térmica, mesmo com folga de FPS.
+- VRAM corrigida em memória unificada: a conta agora soma a VRAM dedicada com a compartilhada (GTT), usada e total. Antes, aparelhos com carveout pequeno (ex. 512 MB) pareciam estar com a VRAM quase cheia e geravam um gargalo falso.
+- Resposta de ajustes em formato legível, um bloco por item: "Ajustar: parâmetro / De: antes → Para: depois / Por quê: motivo", com linha em branco entre os blocos, nos fluxos de configurações, gargalo e melhorar gráfico.
+- Cronômetro "Sage" maior no overlay do MangoHud durante a medição.
+- Notificação de resposta da IA restaurada: com o painel fechado, o aviso de resposta pronta volta a aparecer.

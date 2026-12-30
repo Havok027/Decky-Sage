@@ -81,12 +81,22 @@ class Metrics:
                     except (IndexError, ValueError):
                         pass
             vram = _num(self._gpu + "/mem_info_vram_used")
-            out["VRAM used MB"] = vram / 1048576 if vram is not None else None
             vtotal = _num(self._gpu + "/mem_info_vram_total")
-            out["VRAM total MB"] = vtotal / 1048576 if vtotal else None
-            out["VRAM used %"] = 100.0 * vram / vtotal if vram is not None and vtotal else None
             gtt = _num(self._gpu + "/mem_info_gtt_used")
+            gtotal = _num(self._gpu + "/mem_info_gtt_total")
+            # memória unificada: o dedicado (carveout, ex. 512 MB) é só uma fatia; o resto que a GPU
+            # usa mora na compartilhada (GTT). VRAM efetiva = dedicada + compartilhada, como o overlay
+            # mostra; sem gtt_total, cai para o comportamento antigo (só dedicado) sem quebrar.
+            if gtotal:
+                used = (vram or 0) + (gtt or 0)
+                total = (vtotal or 0) + gtotal
+            else:
+                used, total = vram, vtotal
+            out["VRAM used MB"] = used / 1048576 if used is not None else None
+            out["VRAM total MB"] = total / 1048576 if total else None
+            out["VRAM used %"] = 100.0 * used / total if used is not None and total else None
             out["GTT used MB"] = gtt / 1048576 if gtt is not None else None
+            out["GTT total MB"] = gtotal / 1048576 if gtotal else None
         for name in ("k10temp", "coretemp", "zenpower"):
             for h in self._hw.get(name, []):
                 t = _num(h + "/temp1_input")
@@ -190,7 +200,9 @@ class Metrics:
         # quebraria a config inteira, então nesse caso fica só o marcador "Sage" (fallback seguro).
         timer = self.timer_path()
         exec_part = f",exec=cat {timer}" if re.fullmatch(r"[A-Za-z0-9/._-]+", timer) else ""
-        hud = f",legacy_layout=0,gpu_stats,gpu_temp,cpu_stats,cpu_temp,ram,fps,frametime,custom_text=Sage{exec_part}"
+        # font_size maior só nesta config de medição: o cronômetro "Sage MM:SS" ficava pequeno demais
+        # na tela do aparelho (foto de teste); o overlay do usuário fora da medição não muda.
+        hud = f",legacy_layout=0,font_size=32,gpu_stats,gpu_temp,cpu_stats,cpu_temp,ram,fps,frametime,custom_text=Sage{exec_part}"
         body = body.replace('autostart_log=1"', f'autostart_log=1{hud}"')
         try:
             if _read(path) != body.strip():
@@ -434,7 +446,9 @@ class Metrics:
             problems.append(f"Swap in use (up to {max(swap):.1f} GB)")
         vram_pct = series.get("VRAM used %")
         if vram_pct and (avg(vram_pct) >= 90 or max(vram_pct) >= 97):
-            problems.append(f"VRAM nearly full: avg {avg(vram_pct):.0f}% of the total (max {max(vram_pct):.0f}%)")
+            vused, vtot = series.get("VRAM used MB"), series.get("VRAM total MB")
+            size = f" ({avg(vused) / 1024:.1f} of {avg(vtot) / 1024:.1f} GB effective, dedicated + shared)" if vused and vtot else ""
+            problems.append(f"VRAM nearly full: avg {avg(vram_pct):.0f}% of the total (max {max(vram_pct):.0f}%){size}")
         # gargalo dominante único, na ordem do que mais limita; resume os achados acima, não os contradiz
         dominant = "none found"
         if hot and fps and avg(fps[:max(1, len(fps) // 3)]) > 0 and avg(fps[-max(1, len(fps) // 3):]) < avg(fps[:max(1, len(fps) // 3)]) * 0.9:
