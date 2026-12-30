@@ -8,7 +8,7 @@ import { pretty } from "./models";
 import Shortcuts from "./Shortcuts";
 import { GButton, MsgThumb } from "./ui";
 import SettingsModal from "./SettingsModal";
-import { cancelCapture, startCaptureNow, cancelSettings, chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, listen, MAX_SHOTS, sendWaiting, toggleShot, useChat } from "./useChat";
+import { cancelCapture, startCaptureNow, cancelSettings, chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, currentSession, listen, MAX_SHOTS, sendWaiting, toggleShot, useChat, verifySettings } from "./useChat";
 
 const systemText = (s: Msg["sys"]): string => {
   if (!s) return "";
@@ -25,6 +25,8 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
   const { quota, exhausted, waitShot, waitMsg, shots, shooting, capture } = useChat();
   const queued = !!waitMsg && waitMsg.chat === chatKey();
   const waiting = !!waitShot && waitShot.chat === chatKey();
+  const session = waiting ? currentSession() : null;
+  const sessionDate = session ? new Date(session.at).toLocaleDateString() : "";
 
   useEffect(() => {
     if (pending || quick) stick.current = true;
@@ -77,12 +79,26 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
         {waiting && !pending && (
           <div className="px-msg system">
             <div className="px-sys">
-              {t("waitShot")}
-              <br />{t("onlyChanges")}
-              {waitShot!.mango && <><br />{t("capHint")}</>}
-              <GButton wide disabled={shooting || shots.length >= MAX_SHOTS} onClick={() => void toggleShot()}>📷 {t("print")} ({shots.length}/{MAX_SHOTS})</GButton>
-              <GButton wide on disabled={shooting || !shots.length} onClick={() => void confirmSettings(true)}>{t("send")}</GButton>
-              {!waitShot!.mango && <GButton wide disabled={shooting} onClick={() => void confirmSettings(false)}>{t("noShot")}</GButton>}
+              {!!session && session.thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}
+              {waitShot!.verify ? (
+                <>
+                  {t("sessSaved", { date: sessionDate })}
+                  <br />{t("sessAsk")}
+                  {waitShot!.mango && <><br />{t("capHint")}</>}
+                  <GButton wide on disabled={shooting} onClick={() => void verifySettings("only")}>{t("sessOnly")}</GButton>
+                  <GButton wide disabled={shooting} onClick={() => void verifySettings("other")}>{t("sessOther")}</GButton>
+                  <GButton wide disabled={shooting} onClick={() => void verifySettings("restart")}>{t("sessRestart")}</GButton>
+                </>
+              ) : (
+                <>
+                  {waitShot!.mismatch ? t("sessRestartNeeded") : t("waitShot")}
+                  <br />{t("onlyChanges")}
+                  {waitShot!.mango && <><br />{t("capHint")}</>}
+                  <GButton wide disabled={shooting || shots.length >= MAX_SHOTS} onClick={() => void toggleShot()}>📷 {t("print")} ({shots.length}/{MAX_SHOTS})</GButton>
+                  <GButton wide on disabled={shooting || !shots.length} onClick={() => void confirmSettings(true)}>{t("send")}</GButton>
+                  {!waitShot!.mango && !waitShot!.mismatch && <GButton wide disabled={shooting} onClick={() => void confirmSettings(false)}>{t("noShot")}</GButton>}
+                </>
+              )}
               <GButton wide onClick={() => void cancelSettings()}>{t("cancelMsg")}</GButton>
             </div>
           </div>

@@ -5,8 +5,9 @@ import { t } from "./i18n";
 import { enableMango, hasBackup, previewOptions, restartGame, restoreLaunchOptions } from "./launch";
 import { loadAnswers, Row, saveAnswers } from "./Questionnaire";
 import type { Answers } from "./types";
-import { GButton, Skin } from "./ui";
-import { analyzePerformance, copyText, deviceName, fmtTime, notify, runningAppId, runningGame, useChat } from "./useChat";
+import { loadSession, sessionMismatch } from "./optimizeData";
+import { GButton, MsgThumb, Skin } from "./ui";
+import { analyzePerformance, copyText, deviceName, fmtTime, notify, restartSession, runningAppId, runningGame, useChat } from "./useChat";
 
 type Mango = { found: boolean; path: string; cmd: string; env: string; folder: string; launched: boolean; script: string };
 
@@ -41,7 +42,19 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
   const [sym, setSym] = useState("5");
   const [secs, setSecs] = useState(savedTime);
   const [a, setA] = useState<Answers>(() => loadAnswers(appid)); // por jogo: o que o usuário ajustar fica salvo
-  const { pending } = useChat();
+  const { pending, shots } = useChat();
+  const [session, setSession] = useState(() => loadSession(appid));
+  const [adjustedOnly, setAdjustedOnly] = useState(true);
+  const attached = shots.filter((x) => x.photo);
+  const mismatch = sessionMismatch(session, a) && !attached.length;
+  const hasPhoto = attached.length > 0 || (!!session && !mismatch);
+  const choose = async (choice: "only" | "other" | "restart") => {
+    if (choice === "only") { setAdjustedOnly(true); return; }
+    await restartSession(); // ajustou outras coisas ou reiniciar: exige fotos novas
+    setSession(null);
+    setAdjustedOnly(false);
+    notify("sessCleared");
+  };
   const [mango, setMango] = useState<Mango | null>(null);
   const [armed, setArmed] = useState(hasBackup(appid));
   const refresh = async () => { const m = await mangoStatus().catch(() => null); setMango(m); return m; };
@@ -54,7 +67,7 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
     saveAnswers(a, appid);
     try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ }
     closeModal?.();
-    void analyzePerformance(sym, a, secs);
+    void analyzePerformance(sym, a, secs, adjustedOnly);
   };
   const start = async () => {
     const m = await refresh();
@@ -93,15 +106,28 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
           options={[["none", t("upNone")], ["fsr", t("upFsr")], ["fsr4", t("upFsr4")]]} />
         <Row label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })} options={yesNo} />
         <Row label={t("rTime")} value={secs} onPick={setSecs} cols="g3" options={TIMES.map((s): [number, string] => [s, fmtTime(s)])} />
+        {!!session && !attached.length && session.thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}
+        {attached.map((x, i) => <MsgThumb key={i} thumb={x.thumb} />)}
+        <div className="px-hint">{mismatch ? t("sessRestartNeeded") : hasPhoto ? t("perfSavedShots", { date: session ? new Date(session.at).toLocaleDateString() : "" }) : t("perfNeedShot")}</div>
+        {!!session?.perf.length && (
+          <>
+            <div className="px-hint">{t("perfAskAdjusted")}</div>
+            <div className="px-qz-row">
+              <GButton on={adjustedOnly} onClick={() => void choose("only")}>{t("sessOnly")}</GButton>
+              <GButton onClick={() => void choose("other")}>{t("sessOther")}</GButton>
+              <GButton onClick={() => void choose("restart")}>{t("sessRestart")}</GButton>
+            </div>
+          </>
+        )}
         {on
           ? <><div className="px-hint px-cl-log">{t("mangoOk")}</div>
               <div className="px-hint">{t("perfInfo", { time: fmtTime(secs) })}</div>
-              <div className="px-qz-row"><GButton on disabled={!!pending} onClick={() => void start()}>{t("startPerf", { time: fmtTime(secs) })}</GButton></div></>
+              <div className="px-qz-row"><GButton on disabled={!!pending || !hasPhoto} onClick={() => void start()}>{t("startPerf", { time: fmtTime(secs) })}</GButton></div></>
           : <><div className="px-hint">⚠️ {t(armed ? "armedRestart" : "needRestart")}</div>
               {armed
                 ? <GButton on wide disabled={!!pending} onClick={() => restart(false)}>🔄 {t("restartNow")}</GButton>
                 : <GButton on wide disabled={!!pending || !appid || !mango} onClick={() => restart(true)}>⚙️ {t("cfgRestart")}</GButton>}
-              <GButton wide onClick={() => void start()}>✅ {t("reDone")}</GButton>
+              <GButton wide disabled={!hasPhoto} onClick={() => void start()}>✅ {t("reDone")}</GButton>
               {!!mango && <GButton wide onClick={() => void previewOptions(appid, mango.env, mango.script).then((full) => copyText(full || mango.cmd))}>📋 {t("copy")}</GButton>}</>}
         {armed && <GButton wide onClick={() => void restore()}>↩ {t("restoreOpts")}</GButton>}
         {/^\d+$/.test(appid) && Number(appid) < 10_000_000 && (

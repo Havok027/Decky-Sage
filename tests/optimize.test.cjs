@@ -43,3 +43,38 @@ test("formato compacto parâmetro | antes | depois | motivo e metadados das capt
   assert.strictEqual(shotMeta(0, null), "");
   assert.strictEqual(shotMeta(9, null).trim().split("\n").length, 4); // teto de 4
 });
+
+test("sessão por jogo guarda foto e histórico; reiniciar apaga; mudança de alvo trava", () => {
+  const store = {};
+  global.localStorage = {
+    getItem: (k) => store[k] ?? null,
+    setItem: (k, v) => { store[k] = v; },
+  };
+  const { loadSession, saveSession, clearSession, sessionMismatch, compareMeasures, sessionContext, bottleneckRequest } = mod.exports;
+  const run = { at: 1, asked: "q", reply: "Sombras | Alto | Médio | GPU saturada", measure: { at: 1, secs: 60, text: "FPS (MangoHud log): avg 50, 1% low 40, 0.1% low 30\nCPU temp C: avg 80.0 / min 70.0 / max 90.0\nGPU temp C: avg 75.0 / min 70.0 / max 85.0\n- Dominant bottleneck: GPU (avg load 99%)" } };
+  saveSession("100", { at: 1, answers: a, thumbs: ["data:x"], config: [run], perf: [] });
+  const s = loadSession("100");
+  assert.deepStrictEqual(s.thumbs, ["data:x"]);
+  assert.strictEqual(s.config[0].reply, run.reply);
+  assert.strictEqual(loadSession("200"), null);
+  assert.strictEqual(sessionMismatch(s, a), false);
+  assert.strictEqual(sessionMismatch(s, { ...a, fps: 30 }), true);
+  assert.strictEqual(sessionMismatch(s, { ...a, res: "720p" }), true);
+  assert.strictEqual(sessionMismatch(s, { ...a, prio: "bat" }), true);
+  const after = { at: 2, secs: 60, text: "FPS (MangoHud log): avg 60, 1% low 48, 0.1% low 35\nCPU temp C: avg 78.0 / min 70.0 / max 88.0\nGPU temp C: avg 72.0 / min 70.0 / max 80.0\n- Dominant bottleneck: none" };
+  const cmp = compareMeasures(run.measure, after);
+  assert.match(cmp, /FPS avg 50 -> 60 \(\+10\)/);
+  assert.match(cmp, /GPU temp 75 C -> 72 C \(-3\)/);
+  assert.match(cmp, /Dominant bottleneck: GPU \(avg load 99%\) -> none/);
+  const ctx = sessionContext(s, "config", true, cmp);
+  assert.match(ctx, /changed ONLY what was asked/);
+  assert.match(ctx, /Sombras \| Alto \| Médio/);
+  const req = settingsRequest("Valheim", "Legion Go", a, true, after, l, ctx);
+  assert.doesNotMatch(req, /Ignore settings recommended earlier/);
+  const perf = bottleneckRequest("Valheim", "Legion Go", "low FPS", a, after, sessionContext({ ...s, perf: [run] }, "perf", true, cmp));
+  assert.match(perf, /^\[Bottleneck request\./);
+  assert.match(perf, /parameter \| before \| after \| reason/);
+  assert.match(perf, /saved settings screens/);
+  clearSession("100");
+  assert.strictEqual(loadSession("100"), null);
+});

@@ -1,9 +1,10 @@
 import { addEventListener, removeEventListener, toaster } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
-import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
+import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, shotFull, pinShots, unpinShots, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
 import { watchLaunch } from "./launch";
-import { loadMeasure, logSummary, saveMeasure, settingsRequest, shotMeta } from "./optimizeData";
+import { bottleneckRequest, clearSession, compareMeasures, loadMeasure, loadSession, logSummary, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta } from "./optimizeData";
+import type { Measure, OptSession, SessionRun } from "./optimizeData";
 import { captureLog, measureSecs, newCapture, skipWarmup, sleep } from "./capture";
 import { protonInfo } from "./protondb";
 import { lang, langSetting, saveLangSetting, setAiName, t } from "./i18n";
@@ -22,7 +23,7 @@ function loadSpoiler(): boolean {
 /** Estado único do chat, compartilhado entre o menu rápido e a tela cheia. */
 export const MAX_SHOTS = 4;
 interface Shot { thumb: string; photo: string }
-let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string; mango?: boolean } | null, capture: "" as "" | "warmup" | "measure" };
+let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string; mango?: boolean; verify?: boolean; mismatch?: boolean } | null, capture: "" as "" | "warmup" | "measure" };
 const subscribers = new Set<() => void>();
 const update = (patch: Partial<typeof state>) => {
   state = { ...state, ...patch };
@@ -264,7 +265,7 @@ let retry: { out: Outgoing; keepDraft: boolean } | null = null;
 let undo: (() => void) | null = null;
 
 /** Envia já limpando o campo (o texto não fica na tela); se falhar ou for parado, devolve tudo ao usuário. */
-const submit = async (out: Outgoing, keepDraft = false): Promise<void> => {
+const submit = async (out: Outgoing, keepDraft = false): Promise<string> => {
   const id = ++run;
   const hasAudio = out.audio > 0;
   const draft = state.draft;
@@ -288,7 +289,7 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<void> => {
   undo = restore;
   try {
     const r = await ask(out.question, chatGame(), hasAudio, shot, last?.thumb ?? "", last?.photo ?? "", state.spoiler, out.extra ?? "", out.metrics ?? 0, lang(), chatAppId(), !!out.proton, activeChat, out.target ?? 0, out.shots.slice(0, -1).map((s) => [s.photo, s.thumb]), viewing());
-    if (id !== run) return; // parado pelo usuário
+    if (id !== run) return ""; // parado pelo usuário
     if (r.error) {
       if (r.ai) setAiName(r.ai);
       if (r.error === "EXHAUSTED") update({ exhausted: r.who ?? "" });
@@ -298,7 +299,7 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<void> => {
         update({ quota: r.model ?? "" });
       }
       restore();
-      return;
+      return "";
     }
     update({
       messages: [...state.messages,
@@ -309,14 +310,16 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<void> => {
     });
     retry = null;
     if (r.notice) notify(r.notice);
+    return r.text ?? "";
     if (!anyPanelVisible()) {
       const text = (r.text ?? "").replace(/\s+/g, " ").trim();
       toaster.toast({ title: t("app"), body: `${t("done")}: ${text.length > 90 ? `${text.slice(0, 90)}…` : text}` });
     }
   } catch {
-    if (id !== run) return;
+    if (id !== run) return "";
     notify("ERR");
     restore();
+    return "";
   } finally {
     if (id === run) {
       undo = null;
@@ -397,29 +400,83 @@ const SYMPTOM: Record<string, string> = {
 export const fmtTime = (s: number): string => (s < 60 ? `${s} s` : `${s / 60} min`);
 const UP = { none: "none", fsr: "FSR", fsr4: "FSR 4 mod" };
 
-/** Mede o aparelho por 20 s (no backend, com o FPS do MangoHud) e manda à IA para apontar gargalos. */
-export const analyzePerformance = async (sym: string, a: Answers, secs = 60) => {
-  if (state.pending || state.shooting || state.recording) return;
+
+/** Sessão guardada do jogo aberto (fotos das configurações + histórico por fluxo). */
+export const currentSession = (): OptSession | null => loadSession(runningAppId());
+
+/** Reiniciar a captura: apaga a sessão e as fotos fixas deste jogo; a próxima exige fotos novas. */
+export const restartSession = async () => {
+  const appid = runningAppId();
+  clearSession(appid);
+  await unpinShots(appid).catch(() => {});
+  if (state.waitShot) update({ waitShot: { a: state.waitShot.a, chat: state.waitShot.chat, mango: state.waitShot.mango }, shots: [] });
+};
+
+/** Fotos guardadas prontas para reenviar (foto grande do disco); null se alguma sumiu. */
+const savedShots = async (session: OptSession): Promise<Shot[] | null> => {
+  const shots: Shot[] = [];
+  for (const thumb of session.thumbs) {
+    const photo = await shotFull(thumb).catch(() => "");
+    if (!photo) return null;
+    shots.push({ thumb, photo });
+  }
+  return shots.length ? shots : null;
+};
+
+/** Guarda/atualiza a sessão após uma resposta: foto fixa no disco e histórico do fluxo. */
+const storeSession = (appid: string, a: Answers, shots: Shot[], origin: "config" | "perf", run: SessionRun) => {
+  const thumbs = shots.map((x) => x.thumb).filter(Boolean);
+  if (!appid || !thumbs.length) return;
+  const old = loadSession(appid);
+  const fresh = !old || sessionMismatch(old, a) || thumbs.join() !== old.thumbs.join(); // foto/alvo novos: histórico antigo não vale
+  const session: OptSession = {
+    at: fresh ? Date.now() : old.at, answers: a, thumbs,
+    config: fresh ? [] : old.config, perf: fresh ? [] : old.perf,
+  };
+  session[origin] = [...session[origin], run];
+  saveSession(appid, session);
+  void pinShots(appid, thumbs).catch(() => {});
+};
+
+/** Gargalo: mede com o MangoHud, reenvia a foto guardada e a IA só informa o que alterar. */
+export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adjustedOnly = true) => {
+  if (state.pending || state.shooting || state.recording || state.capture) return;
+  const appid = runningAppId();
+  const session = loadSession(appid);
+  const attached = state.shots.filter((x) => x.photo);
+  if (session && sessionMismatch(session, a) && !attached.length) { notify("sessRestartNeeded"); return; }
+  const shots = attached.length ? attached : session ? await savedShots(session) : null;
+  if (!shots?.length) { notify("perfNeedShot"); return; } // sem foto guardada: pede a captura antes de analisar
   const dev = await deviceName();
   const game = state.game;
   const up = a.up === "none" ? "" : ` · ${UP[a.up]}`;
-  const line = `📊 ${t("perfAsk", { game, device: dev })} · ${t(`sym${sym}`)} · 🎯 ${a.fps} fps · ${a.res}${up}${a.fg ? ` · ${t("fg")}` : ""}`;
-  const base = a.fg ? Math.round(a.fps / 2) : a.fps;
-  const db = await protonInfo(runningAppId());
-  const extra = `Performance analysis request. Game: ${game}. Device: ${dev}. Reported problem: ${SYMPTOM[sym]}. `
-    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${UP[a.up]}, frame generation ${a.fg ? `yes (base ${base} fps)` : "no"}, `
-    + `priority ${PRIO[a.prio]}. ${a.fg ? "With frame generation on, the measured FPS may include generated frames. " : ""}`
-    + `The measurement lasted ${secs} s of normal play. Compare the measured FPS with the target.${db ? ` ${db}` : ""}`;
+  const line = `📊 ${t("perfAsk", { game, device: dev })} · ${t(`sym${sym}`)} · 🎯 ${a.fps} fps · ${a.res}${up}${a.fg ? ` · ${t("fg")}` : ""} · 📷`;
+  const db = await protonInfo(appid);
+  const token = newCapture();
+  skipWarmup(); // o usuário já está jogando: mede já, sem a espera de 2 min
+  update({ capture: "measure" });
   notify("collecting", undefined, { time: fmtTime(secs) });
-  await submit({ question: line, audio: 0, shots: [], extra, metrics: secs, proton: true, target: a.fps }, true);
+  const text = await captureLog(token, appid, secs, a.fps, () => {});
+  update({ capture: "" });
+  if (text === null) return; // cancelada: nada é enviado
+  if (!text) { notify("capFail"); return; }
+  const measured: Measure = { at: Date.now(), secs, text };
+  saveMeasure(appid, measured);
+  const before = session?.perf[session.perf.length - 1]?.measure ?? null;
+  const sessionText = session?.perf.length ? sessionContext(session, "perf", adjustedOnly, compareMeasures(before, measured)) : "";
+  const extra = bottleneckRequest(game, dev, SYMPTOM[sym], a, measured, sessionText, db);
+  const reply = await submit({ question: line, audio: 0, shots, extra, proton: true, target: a.fps }, true);
+  if (reply) storeSession(appid, a, shots, "perf", { at: Date.now(), asked: line, reply, measure: measured, symptom: sym });
 };
 
-const PRIO = { bat: "battery life", bal: "a balance of performance and battery", perf: "maximum performance", qual: "visual quality" };
 
 /** Questionário respondido: fica no chat enquanto o usuário junta os prints (vale sempre, mesmo com "Vários prints" desligado). */
 export const queueSettings = (a: Answers) => {
   if (state.capture) return;
-  update({ waitShot: { a, chat: chatKey() }, quick: false });
+  const session = viewing() ? null : loadSession(runningAppId());
+  const mismatch = sessionMismatch(session, a);
+  const verify = !!session?.config.length && !mismatch; // 2ª vez: pergunta se ajustou só o pedido
+  update({ waitShot: { a, chat: chatKey(), verify, mismatch }, quick: false });
   if (viewing() || !runningAppId()) return;
   void mangoActive().then((mango) => { if (mango && state.waitShot?.a === a) update({ waitShot: { ...state.waitShot, mango } }); }).catch(() => {});
 };
@@ -453,12 +510,12 @@ export const cancelCapture = () => {
 };
 
 /** MangoHud ativo: avisa, espera 2 min, captura o log e só então envia à IA. */
-const captureThenAsk = async (wait: Wait) => {
+const captureThenAsk = async (wait: Wait, shotsIn: Shot[] = state.shots, adjustedOnly = false) => {
   if (held) return; // já há uma captura em andamento: segundo toque não duplica o envio
   const mine = newCapture();
   const appid = runningAppId();
   const secs = measureSecs();
-  held = { wait, shots: state.shots, token: mine };
+  held = { wait, shots: shotsIn, token: mine };
   update({ waitShot: null, shots: [], capture: "warmup" });
   Navigation.CloseSideMenus();
   notify("capWarn", undefined, { time: fmtTime(secs) });
@@ -472,14 +529,38 @@ const captureThenAsk = async (wait: Wait) => {
   held = null; // reivindica o envio antes de mandar: cancelar depois daqui não devolve nem duplica
   update({ capture: "", shots });
   const before = state.messages.length;
-  await askSettings(wait.a, true);
+  const prev = loadSession(appid)?.config.slice(-1)[0]?.measure ?? null;
+  await askSettings(wait.a, true, { shots, adjustedOnly, beforeMeasure: prev });
   if (state.messages.length === before && !retry) update({ waitShot: wait });
 };
 
 /** Botões do aviso no chat. Se o print ou o envio falhar, o formulário continua guardado. */
+/** Botões da 2ª vez: só o pedido (reenvia a foto guardada), outras coisas ou reiniciar (fotos novas). */
+export const verifySettings = async (choice: "only" | "other" | "restart") => {
+  const wait = state.waitShot;
+  if (!wait?.verify || state.pending || state.shooting || state.recording || state.capture) return;
+  if (choice !== "only") {
+    await restartSession();
+    notify("sessCleared");
+    return;
+  }
+  const session = loadSession(runningAppId());
+  const shots = session ? await savedShots(session) : null;
+  if (!session || !shots) { // foto guardada sumiu do disco: volta a exigir captura nova
+    await restartSession();
+    notify("sessGone");
+    return;
+  }
+  const mango = !viewing() && !!runningAppId() && await mangoActive().catch(() => false);
+  if (state.waitShot !== wait || state.capture) return;
+  if (mango) { await captureThenAsk(wait, shots, true); return; }
+  const prev = session.config.slice(-1)[0]?.measure ?? null;
+  if (!(await askSettings(wait.a, true, { shots, adjustedOnly: true, beforeMeasure: prev }))) update({ waitShot: wait });
+};
+
 export const confirmSettings = async (withShot: boolean) => {
   const wait = state.waitShot;
-  if (!wait || state.pending || state.shooting || state.recording || state.capture) return;
+  if (!wait || wait.verify || state.pending || state.shooting || state.recording || state.capture) return;
   const mango = !viewing() && !!runningAppId() && await mangoActive().catch(() => false);
   if (state.waitShot !== wait || state.capture) return; // segundo toque
   if (mango) {
@@ -493,25 +574,30 @@ export const confirmSettings = async (withShot: boolean) => {
 };
 
 /** Envia o questionário: o chat mostra uma linha curta; o Gemini recebe o contexto completo. */
-export const askSettings = async (a: Answers, withShot = false): Promise<boolean> => {
+export const askSettings = async (a: Answers, withShot = false, opts: { shots?: Shot[]; adjustedOnly?: boolean; beforeMeasure?: Measure | null } = {}): Promise<boolean> => {
   if (state.pending || state.shooting || state.recording) return false;
   const dev = await deviceName();
   const game = state.game;
-  const auto = withShot && !state.shots.length; // print tirado por este envio, não pelo botão Print
+  const appid = runningAppId();
+  const auto = withShot && !opts.shots && !state.shots.length; // print tirado por este envio, não pelo botão Print
   if (auto) {
     update({ shooting: true }); // bloqueia um segundo toque durante a espera
     Navigation.CloseSideMenus();
     await new Promise((r) => setTimeout(r, 600)); // dá tempo de o menu fechar antes do print
     if (!(await attachShot())) return false;
   }
-  const shot = withShot && state.shots.length > 0;
-  const measured = loadMeasure(runningAppId());
+  const mine = opts.shots ?? state.shots;
+  const shot = withShot && mine.length > 0;
+  const measured = loadMeasure(appid);
+  const session = loadSession(appid);
+  const sessionText = session && opts.adjustedOnly
+    ? sessionContext(session, "config", true, compareMeasures(opts.beforeMeasure ?? null, measured)) : "";
   const line = `⚙️ ${t("q5ask", { game, device: dev })} · ${a.res} · ${a.fps} fps${a.fg ? ` · ${t("fg")}` : ""}${a.fsr ? " · FSR 4 mod" : ""} · ${t(`p_${a.prio}`)}${shot ? " · 📷" : ""} · ${logSummary(measured, { log: t("logLabel"), noLog: t("noLog") })}`;
-  const extra = settingsRequest(game, dev, a, shot, measured, { changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort"), log: t("logLabel"), noLog: t("noLog"), reading: t("logReading") })
-    + (shot ? shotMeta(state.shots.length, measured) : ""); // metadados curtos das até 4 capturas
-  const mine = state.shots;
+  const extra = settingsRequest(game, dev, a, shot, measured, { changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort"), log: t("logLabel"), noLog: t("noLog"), reading: t("logReading") }, sessionText)
+    + (shot ? shotMeta(mine.length, measured) : ""); // metadados curtos das até 4 capturas
   update({ waitShot: null });
-  await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true }, true);
+  const reply = await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true }, true);
+  if (reply && shot) storeSession(appid, a, mine, "config", { at: Date.now(), asked: line, reply, measure: measured });
   if (auto && !state.pending && state.shots === mine) await removeShot();
   return true;
 };
