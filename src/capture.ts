@@ -9,13 +9,15 @@ export const measureSecs = (): number => {
 };
 
 let session = 0; // só uma captura por vez: a nova substitui a anterior
-export const newCapture = (): number => ++session;
+let skip = false; // "Iniciar agora"
+export const skipWarmup = () => { skip = true; };
+export const newCapture = (): number => { skip = false; return ++session; };
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export const runningId = (): string => String((Router.MainRunningApp as any)?.appid ?? "");
 
 /** null = substituída ou cancelada; "" = falhou (jogo fechado, sem MangoHud ou sem FPS). */
 export const captureLog = async (token: number, appid: string, secs: number, fps: number, onStart: () => void): Promise<string | null> => {
-  for (let i = 0; i < WARMUP; i++) {
+  for (let i = 0; i < WARMUP && !skip; i++) {
     await sleep(1000);
     if (token !== session) return null;
     if (runningId() !== appid) return "";

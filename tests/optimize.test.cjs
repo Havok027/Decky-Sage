@@ -23,3 +23,12 @@ test("pedido leva a prioridade, o formato e a medição quando existe", () => {
   assert.match(settingsRequest("V", "L", a, false, { at: 0, secs: 20, text: "FPS (MangoHud log): avg 71, 1% low 50, x" }, l), /FPS 71 · 1% low 50/);
   assert.match(settingsRequest("Valheim", "Legion Go", a, true, null, l), /ONLY those whose value must change/);
 });
+
+test("o botão se afasta do que já está no canto", () => {
+  const { shiftFor } = mod.exports;
+  const btn = { left: 100, right: 200, top: 48, bottom: 88 };
+  const badge = { left: 150, right: 250, top: 40, bottom: 100 };
+  assert.strictEqual(shiftFor(btn, badge, false), 60); // topo: desce
+  assert.strictEqual(shiftFor(btn, badge, true), 56); // embaixo: sobe
+  assert.strictEqual(shiftFor(btn, { left: 300, right: 400, top: 40, bottom: 100 }, false), 0);
+});

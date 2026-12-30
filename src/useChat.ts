@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
 import { watchLaunch } from "./launch";
 import { loadMeasure, logSummary, saveMeasure, settingsRequest } from "./optimizeData";
-import { captureLog, measureSecs, newCapture, sleep } from "./capture";
+import { captureLog, measureSecs, newCapture, skipWarmup, sleep } from "./capture";
 import { protonInfo } from "./protondb";
 import { lang, langSetting, saveLangSetting, setAiName, t } from "./i18n";
 import type { Answers, ModelInfo, Msg } from "./types";
@@ -435,6 +435,13 @@ let held: { wait: Wait; shots: Shot[] } | null = null; // formulário e prints d
 const giveBack = () => {
   if (held) update({ capture: "", waitShot: held.wait, shots: held.shots });
   held = null;
+};
+
+/** Pula a espera: fecha o menu para o usuário voltar ao jogo e começa a capturar. */
+export const startCaptureNow = () => {
+  if (state.capture !== "warmup") return;
+  skipWarmup();
+  Navigation.CloseSideMenus();
 };
 
 export const cancelCapture = () => {

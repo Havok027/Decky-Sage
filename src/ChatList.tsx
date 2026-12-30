@@ -8,7 +8,7 @@ import { pretty } from "./models";
 import Shortcuts from "./Shortcuts";
 import { GButton, MsgThumb } from "./ui";
 import SettingsModal from "./SettingsModal";
-import { cancelCapture, cancelSettings, chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, listen, MAX_SHOTS, sendWaiting, toggleShot, useChat } from "./useChat";
+import { cancelCapture, startCaptureNow, cancelSettings, chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, listen, MAX_SHOTS, sendWaiting, toggleShot, useChat } from "./useChat";
 
 const systemText = (s: Msg["sys"]): string => {
   if (!s) return "";
@@ -91,6 +91,7 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
           <div className="px-msg system">
             <div className="px-sys">
               {t(capture === "warmup" ? "capWaiting" : "capRunning")}
+              {capture === "warmup" && <GButton wide on onClick={startCaptureNow}>▶ {t("capNow")}</GButton>}
               <GButton wide onClick={cancelCapture}>{t("cancelMsg")}</GButton>
             </div>
           </div>

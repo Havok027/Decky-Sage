@@ -1,7 +1,8 @@
 import { routerHook, toaster } from "@decky/api";
 import { afterPatch, appDetailsClasses, createReactTreePatcher, DialogButton, findInReactTree, Focusable, ModalRoot, Router, showModal } from "@decky/ui";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { mangoStatus } from "./api";
+import { shiftFor } from "./optimizeData";
 import { measureSecs, newCapture, runningId, TIME_KEY } from "./capture";
 import { t } from "./i18n";
 import { enableMango, restoreLaunchOptions } from "./launch";
@@ -46,20 +47,63 @@ function StartModal({ appid, closeModal }: { appid: string; closeModal?: () => v
   );
 }
 
+/** Há algo desenhado sob o botão (selo de outro plugin, logo)? Ignora fundos grandes e caixas invisíveis. */
+const overlap = (box: HTMLElement, atBottom: boolean): number => {
+  const doc = box.ownerDocument;
+  const win = doc.defaultView;
+  const me = box.getBoundingClientRect();
+  if (!win || !me.width) return 0;
+  let shift = 0;
+  for (const fx of [0.05, 0.5, 0.95]) {
+    for (const fy of [0.1, 0.5, 0.9]) {
+      for (const el of Array.from(doc.elementsFromPoint(me.left + me.width * fx, me.top + me.height * fy))) {
+        if (el === box || box.contains(el) || el.contains(box)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > win.innerWidth * 0.45 || r.height > win.innerHeight * 0.3) continue;
+        const css = win.getComputedStyle(el);
+        const drawn = /^(img|svg|path|canvas)$/i.test(el.tagName) || !/transparent|, 0\)$/.test(css.backgroundColor)
+          || Array.from(el.childNodes).some((n) => n.nodeType === 3 && !!n.textContent?.trim());
+        if (drawn && css.visibility !== "hidden" && css.opacity !== "0") shift = Math.max(shift, shiftFor(me, r, atBottom));
+      }
+    }
+  }
+  return shift;
+};
+
+/** Afasta o botão enquanto houver algo no canto; selos de outros plugins podem carregar depois. */
+function useClearCorner(atBottom: boolean, key: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    setOffset(0);
+    let tries = 0;
+    const timer = setInterval(() => {
+      const shift = ref.current ? overlap(ref.current, atBottom) : 0;
+      if (shift) setOffset((o) => Math.min(o + shift, 320));
+      if (++tries >= 20) clearInterval(timer);
+    }, 500);
+    return () => clearInterval(timer);
+  }, [atBottom, key]);
+  return { ref, offset };
+}
+
 function GameButton({ appid }: { appid: string }) {
+  const corner = buttonCorner();
+  const bottom = corner.startsWith("b");
+  const { ref, offset } = useClearCorner(bottom, `${appid}-${corner}`);
   if (!buttonOn()) return null;
   const color = COLORS[buttonColor()];
   const text = buttonColor() === "white" ? "#111" : "#fff";
-  const corner = buttonCorner();
-  const bottom = corner.startsWith("b");
   const button = (
-    <Focusable style={{ position: "absolute", zIndex: 20, ...(bottom ? { bottom: 16 } : { top: 48 }), ...(corner.endsWith("l") ? { left: 24 } : { right: 24 }) }}>
+    <Focusable style={{ position: "absolute", zIndex: 20, ...(bottom ? { bottom: 16 + offset } : { top: 48 + offset }), ...(corner.endsWith("l") ? { left: 24 } : { right: 24 }) }}>
       <style>{`
         .px-opt { width: auto !important; min-width: 0 !important; padding: 8px 16px !important; font-weight: 700;
           background: ${color} !important; color: ${text} !important; border: 2px solid ${text} !important; box-shadow: 0 2px 10px rgba(0,0,0,.6) !important; }
         .px-opt.gpfocus, .px-opt:hover { background: ${text} !important; color: ${color} !important; border-color: ${color} !important; }
       `}</style>
-      <DialogButton className="px-opt" onClick={() => showModal(<StartModal appid={appid} />)}>⚡ {t("optimize")}</DialogButton>
+      <div ref={ref}>
+        <DialogButton className="px-opt" onClick={() => showModal(<StartModal appid={appid} />)}>⚡ {t("optimize")}</DialogButton>
+      </div>
     </Focusable>
   );
   // o botão entra logo abaixo da capa: nos cantos de baixo, ancora nesse ponto (borda inferior da capa)

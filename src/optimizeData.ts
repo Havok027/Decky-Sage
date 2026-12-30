@@ -49,3 +49,10 @@ export const settingsRequest = (game: string, dev: string, a: Answers, shot: boo
     + `<blank line>\n"${l.spare}:" <one change>\n"${l.short}:" <one change>\n`
     + "Add one 'Proton: ...' line only if something should change. This format overrides any other instruction about length or Proton.]";
 };
+
+export interface Box { left: number; right: number; top: number; bottom: number }
+/** Quanto afastar o botão do canto para não cobrir outro elemento (0 = não se tocam). */
+export const shiftFor = (btn: Box, other: Box, atBottom: boolean, gap = 8): number => {
+  if (other.right <= btn.left || other.left >= btn.right || other.bottom <= btn.top || other.top >= btn.bottom) return 0;
+  return Math.ceil(atBottom ? btn.bottom - other.top + gap : other.bottom - btn.top + gap);
+};
