@@ -20,9 +20,24 @@ class FindingsTest(unittest.TestCase):
     def test_hot_and_falling_fps(self):
         series = {"CPU temp C": [93.0] * 40, "GPU temp C": [91.0] * 40}
         out = "\n".join(Metrics().findings(series, data([60] * 100 + [50] * 100 + [40] * 100), 60))
-        self.assertIn("90 C or more", out)
+        self.assertIn("90-94 C sustained", out)
         self.assertIn("thermal throttling", out)
         self.assertIn("below 90%", out)
+
+    def test_90c_stable_is_acceptable(self):  # exemplo: alvo 60, 90 C e 60 FPS estáveis
+        series = {"CPU temp C": [90.0] * 40, "GPU temp C": [88.0] * 40}
+        out = "\n".join(Metrics().findings(series, data([60] * 300), 60))
+        self.assertIn("acceptable if FPS is stable", out)
+        self.assertIn("optional, not required", out)
+        self.assertIn("Dominant bottleneck: none found", out)
+        self.assertNotIn("thermal", out)
+
+    def test_95c_must_reduce(self):
+        series = {"CPU temp C": [96.0] * 40, "GPU temp C": [90.0] * 40}
+        out = "\n".join(Metrics().findings(series, data([60] * 300), 60))
+        self.assertIn("95 C or more", out)
+        self.assertIn("reduce settings or TDP", out)
+        self.assertIn("Dominant bottleneck: thermal (95 C or more)", out)
 
     def test_stutter_and_cpu_bound(self):
         ft = [16.6] * 290 + [80.0] * 10

@@ -453,7 +453,8 @@ const concludeLocal = (appid: string, a: Answers, shots: Shot[], origin: "config
   else storeSession(appid, a, shots, origin, { at: Date.now(), asked: "", reply: "", measure: measured }, { phase: "done", rounds, done });
   const cmp = compareMeasures(before, measured);
   const text = `✅ ${t(kind === "limit" ? "sessLimit" : kind === "tolerance" ? "sessTolerance" : "sessDone", { fps: String(v.avg), low: String(v.low1), target: String(a.fps) })}`
-    + (cmp ? `\n${cmp}` : "") + (v.kind === "headroom" ? `\n${t("sessHeadroom", { pct: String(v.headroom) })}` : "");
+    + (cmp ? `\n${cmp}` : "") + (v.kind === "headroom" ? `\n${t("sessHeadroom", { pct: String(v.headroom) })}` : "")
+    + (v.heatWarn ? `\n${t("sessHeatWarn", { temp: String(v.temp) })}` : "");
   update({ waitShot: null, capture: "", messages: [...state.messages, { role: "model", text }] });
   notify("sessDoneToast");
 };

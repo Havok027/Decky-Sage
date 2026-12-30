@@ -111,6 +111,7 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
         <div className="px-hint">{mismatch ? t("sessRestartNeeded") : hasPhoto ? t("perfSavedShots", { date: session ? new Date(session.at).toLocaleDateString() : "" }) : t("perfNeedShot")}</div>
         {!!session?.done && (
           <div className="px-hint">{t("sessDoneState", { date: new Date(session.done.at).toLocaleDateString() })}
+            {verdictMeasure(session.done.measure, session.answers.fps).heatWarn && <><br />{t("sessHeatWarn", { temp: String(verdictMeasure(session.done.measure, session.answers.fps).temp) })}</>}
             {verdictMeasure(session.done.measure, session.answers.fps).kind === "headroom" && (session.rounds?.quality ?? 0) < 3 && (
               <GButton wide on disabled={!!pending} onClick={() => { closeModal?.(); void improveGraphics(); }}>{t("sessImprove")}</GButton>
             )}

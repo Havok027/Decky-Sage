@@ -88,7 +88,13 @@ test("veredito do plugin: meta, tolerância, folga, calor e gargalo", () => {
   assert.strictEqual(verdictMeasure(m(58, 50), 60).kind, "tolerance");
   assert.strictEqual(verdictMeasure(m(75, 65), 60).kind, "headroom");
   assert.strictEqual(verdictMeasure(m(75, 65), 60).headroom, 25);
-  assert.strictEqual(verdictMeasure(m(62, 55, 95), 60).kind, "below"); // calor bloqueia
+  assert.strictEqual(verdictMeasure(m(62, 55, 95), 60).kind, "below"); // 95 C bloqueia
+  const warn = verdictMeasure(m(60, 55, 90, 88), 60); // exemplo: alvo 60, 90 C e 60 FPS estáveis
+  assert.strictEqual(warn.kind, "met"); // conclui aceitável, sem bloquear
+  assert.strictEqual(warn.heatWarn, true);
+  assert.strictEqual(warn.temp, 90);
+  assert.strictEqual(verdictMeasure(m(75, 65, 92), 60).kind, "met"); // folga de FPS sem folga térmica: sem Melhorar gráfico
+  assert.strictEqual(verdictMeasure(m(60, 55, 92, 90, "thermal (hot and FPS falling: throttling)"), 60).kind, "below"); // throttling bloqueia
   assert.strictEqual(verdictMeasure(m(62, 55, 80, 75, "VRAM (avg 95% used)"), 60).kind, "below");
   assert.strictEqual(verdictMeasure(m(40, 30), 60).kind, "below");
   assert.strictEqual(verdictMeasure(null, 60).kind, "unknown");
@@ -103,4 +109,5 @@ test("veredito do plugin: meta, tolerância, folga, calor e gargalo", () => {
   const req = settingsRequest("Valheim", "Legion Go", a, true, m(50, 40, 80, 75, "GPU (avg load 99%)"), l);
   assert.doesNotMatch(req, /with FPS headroom, raise options/);
   assert.match(req, /mandatory ONLY if its expected gain is relevant/);
+  assert.match(req, /90-94 C with stable FPS is acceptable/);
 });

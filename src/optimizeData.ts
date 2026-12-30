@@ -50,7 +50,7 @@ export const settingsRequest = (game: string, dev: string, a: Answers, shot: boo
     + "Do NOT default everything to Low: use Low only for a heavy option when the priority or the target requires it. "
     + (session ? session : "Ignore settings recommended earlier in this chat. ")
     + (m
-      ? `Measured on this device on ${new Date(m.at).toISOString().slice(0, 10)}, playing ${m.secs} s with the settings used then (initial loading/shader window already discarded; aggregates only, no raw log): the plugin already decided the target was not met with tolerance, so list a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; never suggest a change just because FPS is above or below the target, and put anything else as optional. Base every change on the aggregates and the Dominant bottleneck line; the frame generation base/total, when present, is an estimate from frametime patterns.\n${m.text}\n`
+      ? `Measured on this device on ${new Date(m.at).toISOString().slice(0, 10)}, playing ${m.secs} s with the settings used then (initial loading/shader window already discarded; aggregates only, no raw log): the plugin already decided the target was not met with tolerance, so list a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; never suggest a change just because FPS is above or below the target, and put anything else as optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. Base every change on the aggregates and the Dominant bottleneck line; the frame generation base/total, when present, is an estimate from frametime patterns.\n${m.text}\n`
       : "No performance measurement is available. ")
     + (shot
       ? "The attached screenshots are the game's settings screen (assume they show what was measured). Compare each visible option with your recommendation and list ONLY those whose value must change, using the on-screen names. Never list an option that stays the same. If a current value is unreadable, do not guess it: omit that option. "
@@ -150,23 +150,27 @@ export const sessionContext = (s: OptSession, origin: "config" | "perf", adjuste
     + `Previous request: ${last.asked}\nPrevious recommendation:\n${last.reply}\n`
     + (comparison ? `${comparison} ` : "")
     + antiFlip(s)
-    + "Report ONLY what must change now, one per line as: parameter | before | after | reason; a change is mandatory ONLY with relevant expected gain (about 5% or more FPS) or to fix the dominant bottleneck/temperature, anything else must be marked optional. ";
+    + "Report ONLY what must change now, one per line as: parameter | before | after | reason; a change is mandatory ONLY with relevant expected gain (about 5% or more FPS) or to fix the dominant bottleneck/temperature, anything else must be marked optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. ";
 };
 
 
 /** Veredito do PLUGIN (não da IA): meta, tolerância, folga ou abaixo. Gargalo de carga GPU/CPU com a
- * meta batida é o esperado e não bloqueia; thermal, VRAM e limite de energia bloqueiam. */
+ * meta batida é o esperado e não bloqueia; VRAM, limite de energia e calor de verdade bloqueiam.
+ * Temperatura: 90-94 C com FPS estável é aceitável (aviso, redução opcional, sem folga térmica para
+ * melhorar gráfico); 95 C ou mais, ou throttling (FPS caindo por calor), pede redução. */
 export type VerdictKind = "met" | "tolerance" | "headroom" | "below" | "unknown";
-export interface Verdict { kind: VerdictKind; avg: number; low1: number; headroom: number; hot: boolean; bottleneck: string }
+export interface Verdict { kind: VerdictKind; avg: number; low1: number; headroom: number; hot: boolean; heatWarn: boolean; temp: number; bottleneck: string }
 export const verdictMeasure = (m: Measure | null, target: number): Verdict => {
   const n = m ? parseMeasure(m.text) : null;
-  if (!n || !target) return { kind: "unknown", avg: 0, low1: 0, headroom: 0, hot: false, bottleneck: "" };
-  const hot = n.cpuTemp >= 90 || n.gpuTemp >= 90;
-  const blocking = /thermal|VRAM|power limit/i.test(n.bottleneck);
+  if (!n || !target) return { kind: "unknown", avg: 0, low1: 0, headroom: 0, hot: false, heatWarn: false, temp: 0, bottleneck: "" };
+  const temp = Math.max(n.cpuTemp, n.gpuTemp);
+  const hot = temp >= 95 || /thermal.*(throttling|95)/i.test(n.bottleneck);
+  const heatWarn = !hot && temp >= 90;
+  const blocking = /VRAM|power limit/i.test(n.bottleneck);
   const headroom = Math.round((n.avg / target - 1) * 100);
-  const base = { avg: n.avg, low1: n.low1, headroom, hot, bottleneck: n.bottleneck };
+  const base = { avg: n.avg, low1: n.low1, headroom, hot, heatWarn, temp: Math.round(temp), bottleneck: n.bottleneck };
   if (hot || blocking) return { ...base, kind: "below" };
-  if (n.avg >= target * 1.15 && n.low1 >= target) return { ...base, kind: "headroom" };
+  if (!heatWarn && n.avg >= target * 1.15 && n.low1 >= target) return { ...base, kind: "headroom" };
   if (n.avg >= target && n.low1 >= target * 0.85) return { ...base, kind: "met" };
   if (n.avg >= target * 0.95 && n.low1 >= target * 0.8) return { ...base, kind: "tolerance" };
   return { ...base, kind: "below" };
@@ -214,7 +218,7 @@ export const bottleneckRequest = (game: string, dev: string, symptom: string, a:
     + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, frame generation ${a.fg ? `yes (base ${base} fps)` : "no"}, priority ${PRIORITY[a.prio]}. `
     + (session ? `${session}` : "The attached screenshots are the game's settings screens: use them ONLY to know which options exist and their current values. ")
     + `Measured on this device just now, playing ${m.secs} s (initial loading/shader window already discarded; aggregates only, no raw log):\n${m.text}\n`
-    + "Use the plugin's Findings and the Dominant bottleneck line; never contradict them. List a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; if no bottleneck was found, say so and offer only optional improvements, clearly marked optional. "
+    + "Use the plugin's Findings and the Dominant bottleneck line; never contradict them. List a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; if no bottleneck was found, say so and offer only optional improvements, clearly marked optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. "
     + "Reply ONLY in this plain format, in the reply language, no introduction or generic warnings:\n"
     + "<one short line: the dominant bottleneck and what the measurement shows>\n"
     + "<one changed option per line, exactly as: parameter | before | after | reason (short, tied to the measurement); use the on-screen names from the screenshots; never list an option that stays the same; if none must change, write only that nothing must change>\n"

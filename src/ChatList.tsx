@@ -111,6 +111,7 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
               {session.thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}
               {t("sessDoneState", { date: new Date(session.done.at).toLocaleDateString() })}
               {doneHeadroom?.kind === "headroom" && <><br />{t("sessHeadroom", { pct: String(doneHeadroom.headroom) })}</>}
+              {doneHeadroom?.heatWarn && <><br />{t("sessHeatWarn", { temp: String(doneHeadroom.temp) })}</>}
               {doneHeadroom?.kind === "headroom" && (session.rounds?.quality ?? 0) < 3 && (
                 <GButton wide on disabled={shooting} onClick={() => void improveGraphics()}>{t("sessImprove")}</GButton>
               )}
