@@ -277,9 +277,27 @@ class Metrics:
             rows = [r for r in rows if end - float(r[iel]) <= window * 1e9]
             if len(rows) < 10:
                 return None
-            return [float(r[ife]) for r in rows], [float(r[ift]) for r in rows]
+            ft = [float(r[ift]) for r in rows]
+            return self._rates(ft), ft
         except Exception:
             return None
+
+    @staticmethod
+    def _rates(ft: List[float]) -> List[float]:
+        """FPS por trecho de ~0,5 s (quadros / tempo). A média do FPS de cada quadro explode com quadros
+        quase instantâneos (framegen): 2 quadros de 32 ms e 0,5 ms são ~62 fps, não ~1000."""
+        out: List[float] = []
+        start, total = 0, 0.0
+        for i, value in enumerate(ft):
+            total += value
+            if total >= 500 or i == len(ft) - 1:
+                count = i + 1 - start
+                if total < 250 and out:  # resto curto no fim: junta ao trecho anterior
+                    out += [out[-1]] * count
+                else:
+                    out += [1000 * count / total if total > 0 else 0.0] * count
+                start, total = i + 1, 0.0
+        return out
 
     @staticmethod
     def _fps_text(data: Optional[Tuple[List[float], List[float]]]) -> str:
@@ -290,7 +308,7 @@ class Metrics:
         low = 1000 / fts[min(len(fts) - 1, int(len(fts) * 0.99))]
         low01 = 1000 / fts[min(len(fts) - 1, int(len(fts) * 0.999))]
         third = max(1, len(fps) // 3)
-        return (f"FPS (MangoHud log): avg {sum(fps) / len(fps):.0f}, 1% low {low:.0f}, 0.1% low {low01:.0f}, "
+        return (f"FPS (MangoHud log): avg {1000 * len(ft) / sum(ft):.0f}, 1% low {low:.0f}, 0.1% low {low01:.0f}, "
                 f"min {min(fps):.0f}, max {max(fps):.0f}; first third avg {sum(fps[:third]) / third:.0f} -> last third "
                 f"{sum(fps[-third:]) / third:.0f} ({len(fps)} frames)")
 
@@ -324,7 +342,7 @@ class Metrics:
         fps, ft = data if data else ([], [])
         if fps:
             third = max(1, len(fps) // 3)
-            first, last, mean = avg(fps[:third]), avg(fps[-third:]), avg(fps)
+            first, last, mean = avg(fps[:third]), avg(fps[-third:]), 1000 * len(ft) / sum(ft)
             if target:
                 below = pct(fps, lambda x: x < target * 0.9)
                 if below >= 20:
