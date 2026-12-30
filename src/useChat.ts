@@ -3,7 +3,7 @@ import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, shotFull, pinShots, unpinShots, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
 import { watchLaunch } from "./launch";
-import { bottleneckRequest, clearSession, compareMeasures, loadMeasure, loadSession, logSummary, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta } from "./optimizeData";
+import { bottleneckRequest, clearSession, compareMeasures, loadMeasure, loadSession, logSummary, MAX_ROUNDS, qualityRequest, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
 import type { Measure, OptSession, SessionRun } from "./optimizeData";
 import { captureLog, measureSecs, newCapture, skipWarmup, sleep } from "./capture";
 import { protonInfo } from "./protondb";
@@ -424,7 +424,7 @@ const savedShots = async (session: OptSession): Promise<Shot[] | null> => {
 };
 
 /** Guarda/atualiza a sessão após uma resposta: foto fixa no disco e histórico do fluxo. */
-const storeSession = (appid: string, a: Answers, shots: Shot[], origin: "config" | "perf", run: SessionRun) => {
+const storeSession = (appid: string, a: Answers, shots: Shot[], origin: "config" | "perf", run: SessionRun, patch: Partial<OptSession> = {}) => {
   const thumbs = shots.map((x) => x.thumb).filter(Boolean);
   if (!appid || !thumbs.length) return;
   const old = loadSession(appid);
@@ -432,10 +432,81 @@ const storeSession = (appid: string, a: Answers, shots: Shot[], origin: "config"
   const session: OptSession = {
     at: fresh ? Date.now() : old.at, answers: a, thumbs,
     config: fresh ? [] : old.config, perf: fresh ? [] : old.perf,
+    ...(fresh ? {} : { phase: old.phase, rounds: old.rounds, done: old.done, qualityLast: old.qualityLast }),
+    ...patch,
   };
   session[origin] = [...session[origin], run];
   saveSession(appid, session);
   void pinShots(appid, thumbs).catch(() => {});
+};
+
+
+const roundsOf = (s: OptSession | null) => s?.rounds ?? { target: 0, quality: 0 };
+
+/** O plugin conclui sozinho (meta/tolerância/limite): mostra antes/depois e NÃO chama a IA. */
+const concludeLocal = (appid: string, a: Answers, shots: Shot[], origin: "config" | "perf", measured: Measure, before: Measure | null, kind: string) => {
+  const v = verdictMeasure(measured, a.fps);
+  const session = loadSession(appid);
+  const rounds = roundsOf(session);
+  const done = { at: Date.now(), kind, headroom: v.headroom, measure: measured };
+  if (session) saveSession(appid, { ...session, answers: a, phase: "done", rounds, done });
+  else storeSession(appid, a, shots, origin, { at: Date.now(), asked: "", reply: "", measure: measured }, { phase: "done", rounds, done });
+  const cmp = compareMeasures(before, measured);
+  const text = `✅ ${t(kind === "limit" ? "sessLimit" : kind === "tolerance" ? "sessTolerance" : "sessDone", { fps: String(v.avg), low: String(v.low1), target: String(a.fps) })}`
+    + (cmp ? `\n${cmp}` : "") + (v.kind === "headroom" ? `\n${t("sessHeadroom", { pct: String(v.headroom) })}` : "");
+  update({ waitShot: null, capture: "", messages: [...state.messages, { role: "model", text }] });
+  notify("sessDoneToast");
+};
+
+/** Verificação de melhoria gráfica: caiu abaixo da tolerância, volta só a última mudança e conclui. */
+const qualityVerdict = (appid: string, a: Answers, shots: Shot[], measured: Measure, before: Measure | null): boolean => {
+  const session = loadSession(appid);
+  if (!session || session.phase !== "quality") return false;
+  const v = verdictMeasure(measured, a.fps);
+  if (v.kind === "below") {
+    const rounds = roundsOf(session);
+    saveSession(appid, { ...session, phase: "done", rounds, done: { at: Date.now(), kind: "revert", headroom: v.headroom, measure: before ?? measured } });
+    update({ waitShot: null, capture: "", messages: [...state.messages,
+      { role: "model", text: `↩ ${t("sessRevert")}\n${session.qualityLast ?? ""}` }] });
+    notify("sessRevertToast");
+    return true;
+  }
+  concludeLocal(appid, a, shots, "config", measured, before, v.kind);
+  return true;
+};
+
+/** Melhorar gráfico: só por toque do usuário, com folga real como orçamento e teto de 3 passos. */
+export const improveGraphics = async () => {
+  if (state.pending || state.shooting || state.recording || state.capture) return;
+  const appid = runningAppId();
+  const session = loadSession(appid);
+  if (!session?.done) return;
+  const rounds = roundsOf(session);
+  if (rounds.quality >= MAX_ROUNDS) { notify("sessLimitToast"); return; }
+  const shots = await savedShots(session);
+  if (!shots) { notify("sessGone"); return; }
+  const a = session.answers;
+  const token = newCapture();
+  skipWarmup();
+  update({ capture: "measure" });
+  notify("collecting", undefined, { time: fmtTime(60) });
+  const text = await captureLog(token, appid, 60, a.fps, () => {});
+  update({ capture: "" });
+  if (text === null) return;
+  if (!text) { notify("capFail"); return; }
+  const measured: Measure = { at: Date.now(), secs: 60, text };
+  saveMeasure(appid, measured);
+  const v = verdictMeasure(measured, a.fps);
+  if (v.kind !== "headroom") { concludeLocal(appid, a, shots, "config", measured, session.done.measure, v.kind); return; }
+  const dev = await deviceName();
+  const extra = qualityRequest(state.game, dev, a, measured, v.headroom,
+    sessionContext(session, "config", true, compareMeasures(session.done.measure, measured)));
+  const line = `✨ ${t("sessImproveAsk", { game: state.game, pct: String(v.headroom) })} · 📷`;
+  const reply = await submit({ question: line, audio: 0, shots, extra, proton: false }, true);
+  if (reply) {
+    const cur = loadSession(appid) ?? session;
+    saveSession(appid, { ...cur, phase: "quality", rounds: { ...rounds, quality: rounds.quality + 1 }, qualityLast: reply });
+  }
 };
 
 /** Gargalo: mede com o MangoHud, reenvia a foto guardada e a IA só informa o que alterar. */
@@ -463,6 +534,15 @@ export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adj
   const measured: Measure = { at: Date.now(), secs, text };
   saveMeasure(appid, measured);
   const before = session?.perf[session.perf.length - 1]?.measure ?? null;
+  if (session?.perf.length && adjustedOnly) { // verificação: o plugin decide o final, sem IA
+    const v = verdictMeasure(measured, a.fps);
+    const rounds = roundsOf(session);
+    if (v.kind === "met" || v.kind === "tolerance" || v.kind === "headroom") { concludeLocal(appid, a, shots, "perf", measured, before, v.kind); return; }
+    if (rounds.target + 1 >= MAX_ROUNDS || (rounds.target >= 1 && smallGain(before, measured))) {
+      concludeLocal(appid, a, shots, "perf", measured, before, "limit"); return;
+    }
+    saveSession(appid, { ...session, phase: "target", rounds: { ...rounds, target: rounds.target + 1 } });
+  }
   const sessionText = session?.perf.length ? sessionContext(session, "perf", adjustedOnly, compareMeasures(before, measured)) : "";
   const extra = bottleneckRequest(game, dev, SYMPTOM[sym], a, measured, sessionText, db);
   const reply = await submit({ question: line, audio: 0, shots, extra, proton: true, target: a.fps }, true);
@@ -475,7 +555,7 @@ export const queueSettings = (a: Answers) => {
   if (state.capture) return;
   const session = viewing() ? null : loadSession(runningAppId());
   const mismatch = sessionMismatch(session, a);
-  const verify = !!session?.config.length && !mismatch; // 2ª vez: pergunta se ajustou só o pedido
+  const verify = (!!session?.config.length || session?.phase === "quality") && !mismatch; // 2ª vez: pergunta se ajustou só o pedido
   update({ waitShot: { a, chat: chatKey(), verify, mismatch }, quick: false });
   if (viewing() || !runningAppId()) return;
   void mangoActive().then((mango) => { if (mango && state.waitShot?.a === a) update({ waitShot: { ...state.waitShot, mango } }); }).catch(() => {});
@@ -529,7 +609,21 @@ const captureThenAsk = async (wait: Wait, shotsIn: Shot[] = state.shots, adjuste
   held = null; // reivindica o envio antes de mandar: cancelar depois daqui não devolve nem duplica
   update({ capture: "", shots });
   const before = state.messages.length;
-  const prev = loadSession(appid)?.config.slice(-1)[0]?.measure ?? null;
+  const sessionNow = loadSession(appid);
+  const prev = sessionNow?.config.slice(-1)[0]?.measure ?? null;
+  const fresh = loadMeasure(appid);
+  if (adjustedOnly && fresh && sessionNow?.phase === "quality") { // verificando melhoria gráfica
+    if (qualityVerdict(appid, wait.a, shots, fresh, sessionNow.done?.measure ?? prev)) return;
+  }
+  if (adjustedOnly && fresh && prev) { // verificação: meta/tolerância/limite concluem sem chamar a IA
+    const v = verdictMeasure(fresh, wait.a.fps);
+    const rounds = roundsOf(sessionNow);
+    if (v.kind === "met" || v.kind === "tolerance" || v.kind === "headroom") { concludeLocal(appid, wait.a, shots, "config", fresh, prev, v.kind); return; }
+    if (rounds.target + 1 >= MAX_ROUNDS || (rounds.target >= 1 && smallGain(prev, fresh))) {
+      concludeLocal(appid, wait.a, shots, "config", fresh, prev, "limit"); return;
+    }
+    if (sessionNow) saveSession(appid, { ...sessionNow, phase: "target", rounds: { ...rounds, target: rounds.target + 1 } });
+  }
   await askSettings(wait.a, true, { shots, adjustedOnly, beforeMeasure: prev });
   if (state.messages.length === before && !retry) update({ waitShot: wait });
 };

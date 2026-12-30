@@ -8,7 +8,8 @@ import { pretty } from "./models";
 import Shortcuts from "./Shortcuts";
 import { GButton, MsgThumb } from "./ui";
 import SettingsModal from "./SettingsModal";
-import { cancelCapture, startCaptureNow, cancelSettings, chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, currentSession, listen, MAX_SHOTS, sendWaiting, toggleShot, useChat, verifySettings } from "./useChat";
+import { verdictMeasure } from "./optimizeData";
+import { cancelCapture, startCaptureNow, cancelSettings, chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, currentSession, improveGraphics, listen, restartSession, MAX_SHOTS, sendWaiting, toggleShot, useChat, verifySettings } from "./useChat";
 
 const systemText = (s: Msg["sys"]): string => {
   if (!s) return "";
@@ -25,7 +26,8 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
   const { quota, exhausted, waitShot, waitMsg, shots, shooting, capture } = useChat();
   const queued = !!waitMsg && waitMsg.chat === chatKey();
   const waiting = !!waitShot && waitShot.chat === chatKey();
-  const session = waiting ? currentSession() : null;
+  const session = currentSession();
+  const doneHeadroom = session?.done ? verdictMeasure(session.done.measure, session.answers.fps) : null;
   const sessionDate = session ? new Date(session.at).toLocaleDateString() : "";
 
   useEffect(() => {
@@ -100,6 +102,19 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
                 </>
               )}
               <GButton wide onClick={() => void cancelSettings()}>{t("cancelMsg")}</GButton>
+            </div>
+          </div>
+        )}
+        {!!session?.done && !waiting && !pending && !capture && (
+          <div className="px-msg system">
+            <div className="px-sys">
+              {session.thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}
+              {t("sessDoneState", { date: new Date(session.done.at).toLocaleDateString() })}
+              {doneHeadroom?.kind === "headroom" && <><br />{t("sessHeadroom", { pct: String(doneHeadroom.headroom) })}</>}
+              {doneHeadroom?.kind === "headroom" && (session.rounds?.quality ?? 0) < 3 && (
+                <GButton wide on disabled={shooting} onClick={() => void improveGraphics()}>{t("sessImprove")}</GButton>
+              )}
+              <GButton wide disabled={shooting} onClick={() => void restartSession()}>{t("sessRestart")}</GButton>
             </div>
           </div>
         )}

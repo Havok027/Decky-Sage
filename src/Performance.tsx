@@ -5,9 +5,9 @@ import { t } from "./i18n";
 import { enableMango, hasBackup, previewOptions, restartGame, restoreLaunchOptions } from "./launch";
 import { loadAnswers, Row, saveAnswers } from "./Questionnaire";
 import type { Answers } from "./types";
-import { loadSession, sessionMismatch } from "./optimizeData";
+import { loadSession, sessionMismatch, verdictMeasure } from "./optimizeData";
 import { GButton, MsgThumb, Skin } from "./ui";
-import { analyzePerformance, copyText, deviceName, fmtTime, notify, restartSession, runningAppId, runningGame, useChat } from "./useChat";
+import { analyzePerformance, copyText, deviceName, fmtTime, improveGraphics, notify, restartSession, runningAppId, runningGame, useChat } from "./useChat";
 
 type Mango = { found: boolean; path: string; cmd: string; env: string; folder: string; launched: boolean; script: string };
 
@@ -109,6 +109,13 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
         {!!session && !attached.length && session.thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}
         {attached.map((x, i) => <MsgThumb key={i} thumb={x.thumb} />)}
         <div className="px-hint">{mismatch ? t("sessRestartNeeded") : hasPhoto ? t("perfSavedShots", { date: session ? new Date(session.at).toLocaleDateString() : "" }) : t("perfNeedShot")}</div>
+        {!!session?.done && (
+          <div className="px-hint">{t("sessDoneState", { date: new Date(session.done.at).toLocaleDateString() })}
+            {verdictMeasure(session.done.measure, session.answers.fps).kind === "headroom" && (session.rounds?.quality ?? 0) < 3 && (
+              <GButton wide on disabled={!!pending} onClick={() => { closeModal?.(); void improveGraphics(); }}>{t("sessImprove")}</GButton>
+            )}
+          </div>
+        )}
         {!!session?.perf.length && (
           <>
             <div className="px-hint">{t("perfAskAdjusted")}</div>

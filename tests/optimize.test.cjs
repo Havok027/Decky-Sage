@@ -78,3 +78,29 @@ test("sessão por jogo guarda foto e histórico; reiniciar apaga; mudança de al
   clearSession("100");
   assert.strictEqual(loadSession("100"), null);
 });
+
+test("veredito do plugin: meta, tolerância, folga, calor e gargalo", () => {
+  const { verdictMeasure, smallGain, changedParams, qualityRequest, MAX_ROUNDS } = mod.exports;
+  const m = (avg, low, cpu = 80, gpu = 75, dom = "none found") => ({ at: 1, secs: 60,
+    text: `FPS (MangoHud log): avg ${avg}, 1% low ${low}, 0.1% low 30\nCPU temp C: avg ${cpu}.0\nGPU temp C: avg ${gpu}.0\n- Dominant bottleneck: ${dom}` });
+  assert.strictEqual(verdictMeasure(m(62, 55), 60).kind, "met");
+  assert.strictEqual(verdictMeasure(m(62, 55, 80, 75, "GPU (avg load 99%)"), 60).kind, "met"); // carga com meta batida não bloqueia
+  assert.strictEqual(verdictMeasure(m(58, 50), 60).kind, "tolerance");
+  assert.strictEqual(verdictMeasure(m(75, 65), 60).kind, "headroom");
+  assert.strictEqual(verdictMeasure(m(75, 65), 60).headroom, 25);
+  assert.strictEqual(verdictMeasure(m(62, 55, 95), 60).kind, "below"); // calor bloqueia
+  assert.strictEqual(verdictMeasure(m(62, 55, 80, 75, "VRAM (avg 95% used)"), 60).kind, "below");
+  assert.strictEqual(verdictMeasure(m(40, 30), 60).kind, "below");
+  assert.strictEqual(verdictMeasure(null, 60).kind, "unknown");
+  assert.strictEqual(MAX_ROUNDS, 3);
+  assert.strictEqual(smallGain(m(50, 40), m(51, 41)), true);
+  assert.strictEqual(smallGain(m(50, 40), m(55, 44)), false);
+  const s = { config: [{ reply: "Sombras | Alto | Médio | GPU\nTexturas | Alto | Alto | manter" }], perf: [{ reply: "Reflexos | Alto | Baixo | gargalo" }] };
+  assert.deepStrictEqual(changedParams(s), ["Sombras", "Texturas", "Reflexos"]);
+  const q = qualityRequest("Valheim", "Legion Go", a, m(75, 65), 25, "");
+  assert.match(q, /headroom budget: about 25%/);
+  assert.match(q, /at most 2 lines/);
+  const req = settingsRequest("Valheim", "Legion Go", a, true, m(50, 40, 80, 75, "GPU (avg load 99%)"), l);
+  assert.doesNotMatch(req, /with FPS headroom, raise options/);
+  assert.match(req, /mandatory ONLY if its expected gain is relevant/);
+});

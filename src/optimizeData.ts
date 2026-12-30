@@ -50,7 +50,7 @@ export const settingsRequest = (game: string, dev: string, a: Answers, shot: boo
     + "Do NOT default everything to Low: use Low only for a heavy option when the priority or the target requires it. "
     + (session ? session : "Ignore settings recommended earlier in this chat. ")
     + (m
-      ? `Measured on this device on ${new Date(m.at).toISOString().slice(0, 10)}, playing ${m.secs} s with the settings used then (initial loading/shader window already discarded; aggregates only, no raw log): with FPS headroom, raise options; without it, lower the heaviest first. Base every change on the aggregates and the Dominant bottleneck line; the frame generation base/total, when present, is an estimate from frametime patterns.\n${m.text}\n`
+      ? `Measured on this device on ${new Date(m.at).toISOString().slice(0, 10)}, playing ${m.secs} s with the settings used then (initial loading/shader window already discarded; aggregates only, no raw log): the plugin already decided the target was not met with tolerance, so list a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; never suggest a change just because FPS is above or below the target, and put anything else as optional. Base every change on the aggregates and the Dominant bottleneck line; the frame generation base/total, when present, is an estimate from frametime patterns.\n${m.text}\n`
       : "No performance measurement is available. ")
     + (shot
       ? "The attached screenshots are the game's settings screen (assume they show what was measured). Compare each visible option with your recommendation and list ONLY those whose value must change, using the on-screen names. Never list an option that stays the same. If a current value is unreadable, do not guess it: omit that option. "
@@ -60,7 +60,7 @@ export const settingsRequest = (game: string, dev: string, a: Answers, shot: boo
     + (shot
       ? `<one changed option per line, exactly as: parameter | before | after | reason (short, tied to the measurement); if none must change, write only "${l.none}">\n`
       : "<one option per line, exactly as: parameter | before (current value, or unknown) | after | reason (short, tied to the measurement)>\n")
-    + `<blank line>\n"${l.spare}:" <one change>\n"${l.short}:" <one change>\n`
+    + `<blank line>\n"${l.spare}:" <OPTIONAL improvement only if there is real headroom above the target, otherwise write only that there is none; optional never counts as a required change>\n"${l.short}:" <one change only if FPS falls short, otherwise write only that there is none>\n`
     + "Add one 'Proton: ...' line only if something should change. This format overrides any other instruction about length or Proton.]";
 };
 
@@ -78,6 +78,11 @@ export interface SessionRun { at: number; asked: string; reply: string; measure:
 export interface OptSession {
   at: number; answers: Answers; thumbs: string[];
   config: SessionRun[]; perf: SessionRun[];
+  /** Fase da convergência: atingir a meta, melhorar gráfico (só a pedido) ou concluído. */
+  phase?: "target" | "quality" | "done";
+  rounds?: { target: number; quality: number }; // teto de 3 por fase
+  done?: { at: number; kind: string; headroom: number; measure: Measure };
+  qualityLast?: string; // última melhoria gráfica pedida, para mandar voltar só ela se cair
 }
 const SESSION_KEY = "decky-sage-session1";
 const SESSION_RUNS = 4; // histórico curto por fluxo, para não estourar o pedido nem o armazenamento
@@ -144,8 +149,63 @@ export const sessionContext = (s: OptSession, origin: "config" | "perf", adjuste
       : "")
     + `Previous request: ${last.asked}\nPrevious recommendation:\n${last.reply}\n`
     + (comparison ? `${comparison} ` : "")
-    + "Report ONLY what must change now, one per line as: parameter | before | after | reason. ";
+    + antiFlip(s)
+    + "Report ONLY what must change now, one per line as: parameter | before | after | reason; a change is mandatory ONLY with relevant expected gain (about 5% or more FPS) or to fix the dominant bottleneck/temperature, anything else must be marked optional. ";
 };
+
+
+/** Veredito do PLUGIN (não da IA): meta, tolerância, folga ou abaixo. Gargalo de carga GPU/CPU com a
+ * meta batida é o esperado e não bloqueia; thermal, VRAM e limite de energia bloqueiam. */
+export type VerdictKind = "met" | "tolerance" | "headroom" | "below" | "unknown";
+export interface Verdict { kind: VerdictKind; avg: number; low1: number; headroom: number; hot: boolean; bottleneck: string }
+export const verdictMeasure = (m: Measure | null, target: number): Verdict => {
+  const n = m ? parseMeasure(m.text) : null;
+  if (!n || !target) return { kind: "unknown", avg: 0, low1: 0, headroom: 0, hot: false, bottleneck: "" };
+  const hot = n.cpuTemp >= 90 || n.gpuTemp >= 90;
+  const blocking = /thermal|VRAM|power limit/i.test(n.bottleneck);
+  const headroom = Math.round((n.avg / target - 1) * 100);
+  const base = { avg: n.avg, low1: n.low1, headroom, hot, bottleneck: n.bottleneck };
+  if (hot || blocking) return { ...base, kind: "below" };
+  if (n.avg >= target * 1.15 && n.low1 >= target) return { ...base, kind: "headroom" };
+  if (n.avg >= target && n.low1 >= target * 0.85) return { ...base, kind: "met" };
+  if (n.avg >= target * 0.95 && n.low1 >= target * 0.8) return { ...base, kind: "tolerance" };
+  return { ...base, kind: "below" };
+};
+export const MAX_ROUNDS = 3;
+/** Melhora pequena entre rodadas: parar e concluir com o melhor resultado, sem loop infinito. */
+export const smallGain = (before: Measure | null, after: Measure | null): boolean => {
+  const b = before ? parseMeasure(before.text) : null;
+  const a = after ? parseMeasure(after.text) : null;
+  return !!b && !!a && b.avg > 0 && (a.avg - b.avg) / b.avg < 0.03;
+};
+/** Parâmetros já alterados nas rodadas anteriores (anti-volta entre fases). */
+export const changedParams = (s: OptSession): string[] => {
+  const names = new Set<string>();
+  for (const run of [...s.config, ...s.perf]) {
+    for (const line of run.reply.split("\n")) {
+      const parts = line.split("|");
+      if (parts.length >= 3 && parts[0].trim() && !/^(FPS|TDP|Proton)$/i.test(parts[0].trim())) names.add(parts[0].trim());
+    }
+  }
+  return Array.from(names).slice(0, 12);
+};
+const antiFlip = (s: OptSession): string => {
+  const names = changedParams(s);
+  return names.length
+    ? `Anti-flip rule: these parameters were already changed in earlier rounds (${names.join(", ")}); do NOT revert or re-raise any of them unless the measurement below proves real headroom or a dominant bottleneck/temperature problem. `
+    : "";
+};
+
+/** Pedido de melhoria gráfica: só a pedido do usuário, folga como orçamento, no máximo 2 itens. */
+export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure, headroom: number, session: string): string =>
+  `[Graphics improvement request, explicitly asked by the user because the game already meets its target. Game: ${game}. Device: ${dev}. `
+  + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, priority ${PRIORITY[a.prio]}. Measured headroom budget: about ${headroom}% FPS above the target; spend at most that budget and keep the 1% low at or above the target. `
+  + (session ? `${session}` : "The attached screenshots are the saved settings screens: use them ONLY to know which options exist and their current values. ")
+  + `Measured on this device just now, playing ${m.secs} s (aggregates only, no raw log):\n${m.text}\n`
+  + "Suggest ONLY 1 or 2 improvements with the highest visual impact that fit the headroom budget. Never list an option that stays the same, and never lower anything in this request. "
+  + "Reply ONLY in this plain format, in the reply language, no introduction or generic warnings:\n"
+  + "<one short line: the headroom found and what it allows>\n"
+  + "<one improved option per line, at most 2 lines, exactly as: parameter | before | after | reason (short, visual impact); use the on-screen names from the screenshots>]";
 
 /** Pedido da sessão de gargalo: a foto guardada serve só para a IA saber as opções a alterar. */
 export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, db = ""): string => {
@@ -154,7 +214,7 @@ export const bottleneckRequest = (game: string, dev: string, symptom: string, a:
     + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, frame generation ${a.fg ? `yes (base ${base} fps)` : "no"}, priority ${PRIORITY[a.prio]}. `
     + (session ? `${session}` : "The attached screenshots are the game's settings screens: use them ONLY to know which options exist and their current values. ")
     + `Measured on this device just now, playing ${m.secs} s (initial loading/shader window already discarded; aggregates only, no raw log):\n${m.text}\n`
-    + "Use the plugin's Findings and the Dominant bottleneck line; never contradict them. If no bottleneck was found, say so and offer only optional improvements. "
+    + "Use the plugin's Findings and the Dominant bottleneck line; never contradict them. List a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; if no bottleneck was found, say so and offer only optional improvements, clearly marked optional. "
     + "Reply ONLY in this plain format, in the reply language, no introduction or generic warnings:\n"
     + "<one short line: the dominant bottleneck and what the measurement shows>\n"
     + "<one changed option per line, exactly as: parameter | before | after | reason (short, tied to the measurement); use the on-screen names from the screenshots; never list an option that stays the same; if none must change, write only that nothing must change>\n"
