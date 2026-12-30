@@ -207,8 +207,54 @@ class Plugin:
     def _shot_name(thumb: str) -> str:
         return hashlib.sha1(thumb.encode()).hexdigest()[:20] + ".jpg"
 
+    def _pinned_path(self) -> str:
+        return self._path(decky.DECKY_PLUGIN_RUNTIME_DIR, "session_shots.json")
+
+    def _pinned(self) -> Dict[str, List[str]]:
+        """Fotos das configurações guardadas por jogo (sessão de otimização/gargalo): fora da poda."""
+        data = self._load(self._pinned_path(), {})
+        return data if isinstance(data, dict) else {}
+
+    def _pinned_names(self) -> set:
+        return {self._shot_name(t) for thumbs in self._pinned().values() if isinstance(thumbs, list) for t in thumbs if t}
+
+    async def pin_shots(self, appid: str = "", thumbs: Any = None) -> bool:
+        """Fixa as fotos da sessão deste jogo; as da sessão anterior dele, se saíram, são apagadas."""
+        if not appid:
+            return False
+        keep = [t for t in (thumbs or []) if isinstance(t, str) and t][:MAX_SHOTS]
+        pinned = self._pinned()
+        old = pinned.get(appid, [])
+        pinned[appid] = keep
+        self._save(self._pinned_path(), pinned)
+        others = self._pinned_names()
+        for thumb in old:
+            if thumb not in keep and self._shot_name(thumb) not in others:
+                try:
+                    os.remove(os.path.join(self._shots_dir(), self._shot_name(thumb)))
+                except OSError:
+                    pass
+        return True
+
+    async def unpin_shots(self, appid: str = "") -> bool:
+        """Reiniciar a captura: solta e apaga as fotos guardadas deste jogo (só as dele)."""
+        if not appid:
+            return False
+        pinned = self._pinned()
+        old = pinned.pop(appid, [])
+        self._save(self._pinned_path(), pinned)
+        others = self._pinned_names()
+        for thumb in old:
+            if self._shot_name(thumb) not in others:
+                try:
+                    os.remove(os.path.join(self._shots_dir(), self._shot_name(thumb)))
+                except OSError:
+                    pass
+        return True
+
     def _keep_full(self, pairs: List[tuple]) -> None:
-        """Guarda o JPEG enviado, para abrir o print do chat em boa resolução mesmo depois de reiniciar."""
+        """Guarda o JPEG enviado, para abrir o print do chat em boa resolução mesmo depois de reiniciar.
+        As fotos fixas da sessão não entram na poda das recentes."""
         try:
             folder = self._shots_dir()
             os.makedirs(folder, exist_ok=True)
@@ -216,7 +262,8 @@ class Plugin:
                 if thumb and data:
                     with open(os.path.join(folder, self._shot_name(thumb)), "wb") as f:
                         f.write(base64.b64decode(data))
-            files = sorted((os.path.join(folder, n) for n in os.listdir(folder)), key=os.path.getmtime)
+            pinned = self._pinned_names()
+            files = sorted((os.path.join(folder, n) for n in os.listdir(folder) if n not in pinned), key=os.path.getmtime)
             for old in files[:-self.SHOTS_KEEP]:
                 os.remove(old)
         except Exception as err:
@@ -520,7 +567,10 @@ class Plugin:
         for msg in chats.get(chat, []):  # apaga só os áudios e fotos deste chat
             if self._recorder:
                 self._recorder.clips.pop(msg.get("clip"), None)
+            pinned = self._pinned_names()
             for thumb in msg.get("thumbs") or ([msg["thumb"]] if msg.get("thumb") else []):
+                if self._shot_name(thumb) in pinned:
+                    continue  # foto da sessão de otimização: só sai no reiniciar a captura
                 try:
                     os.remove(os.path.join(self._shots_dir(), self._shot_name(thumb)))
                 except OSError:
@@ -550,7 +600,7 @@ class Plugin:
         if clip:
             parts.append({"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(clip).decode()}})
         directive, tokens = STYLES.get(cfg.get("style", "normal"), ("", 1024))
-        if extra.startswith("[Settings request."):
+        if extra.startswith(("[Settings request.", "[Bottleneck request.")):
             directive, tokens = "", 2048  # a lista completa não pode ser cortada pelo estilo "curto"
         if extra:
             parts.insert(0, {"text": extra[:8000]})
