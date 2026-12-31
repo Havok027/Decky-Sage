@@ -1,4 +1,4 @@
-import { Focusable, ModalRoot, showModal, TextField } from "@decky/ui";
+import { Focusable, ModalRoot, showModal } from "@decky/ui";
 import { useState } from "react";
 import { t } from "./i18n";
 import { loadMeasure, loadSession } from "./optimizeData";
@@ -27,10 +27,10 @@ export const saveAnswers = (a: Answers, appid: string) => {
   try { localStorage.setItem(BY_GAME, JSON.stringify({ ...byGame(), [appid]: a })); } catch { /* sem armazenamento */ }
 };
 
-export function Row<T extends string | number | boolean>({ label, value, options, onPick, cols }:
-  { label: string; value: T; options: Array<[T, string]>; onPick: (v: T) => void; cols?: "g2" | "g3" }) {
+export function Row<T extends string | number | boolean>({ label, value, options, onPick, cols, compact }:
+  { label: string; value: T; options: Array<[T, string]>; onPick: (v: T) => void; cols?: "g2" | "g3"; compact?: boolean }) {
   return (
-    <div className="px-qz-row">
+    <div className={`px-qz-row${compact ? " compact" : ""}`}>
       <div className="px-label">{label}</div>
       <Focusable className={`px-btnrow${cols ? ` ${cols}` : ""}`} {...horizontal}>
         {options.map(([v, text]) => (
@@ -57,25 +57,19 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
       <Skin>
         <b className="px-title">⚙️ {t("q5")}</b>
         <div className="px-hint">{game} · {device}</div>
-        <Row label={t("rRes")} value={a.res} onPick={(res) => setA({ ...a, res })}
+        <Row compact label={t("rRes")} value={a.res} onPick={(res) => setA({ ...a, res })}
           options={[["720p", "720p"], ["800p", "800p"], ["1200p", "1200p"]]} />
-        <Row label={t("rFps")} value={a.fps} onPick={(fps) => setA({ ...a, fps })}
+        <Row compact label={t("rFps")} value={a.fps} onPick={(fps) => setA({ ...a, fps })}
           options={[[30, "30"], [40, "40"], [60, "60"], [120, "120"]]} />
-        <Row label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })} cols="g3"
+        <Row compact label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })}
           options={[["none", t("fgNone")], ["native", t("fgNative")], ["external", t("fgExternal")]] as Array<[FgSource, string]>} />
-        {a.fg === "external" && <>
-          <TextField label={t("rFgTotal")} value={a.fgTotal ? String(a.fgTotal) : ""}
-            onChange={(e) => setA({ ...a, fgTotal: Math.max(0, Math.min(999, Number(e.target.value.replace(/\D/g, "")) || 0)) })} />
-          <div className="px-hint">{t("fgTotalHint")}</div>
-        </>}
-        <Row label={t("rFsr")} value={a.fsr} onPick={(fsr) => setA({ ...a, fsr, up: fsr ? "fsr4" : "none" })} options={yesNo} />
-        <Row label={t("rPrio")} value={a.prio} onPick={(prio) => setA({ ...a, prio })}
-          cols="g2" options={[["perf", t("p_perf")], ["bal", t("p_bal")], ["qual", t("p_qual")], ["bat", t("p_bat")]]} />
-        <Row label={t("rTime")} value={secs} onPick={setSecs} cols="g3"
+        <Row compact label={t("rFsr")} value={a.fsr} onPick={(fsr) => setA({ ...a, fsr, up: fsr ? "fsr4" : "none" })} options={yesNo} />
+        <Row compact label={t("rPrio")} value={a.prio} onPick={(prio) => setA({ ...a, prio })}
+          options={[["perf", t("p_perf")], ["bal", t("p_bal")], ["qual", t("p_qual")], ["bat", t("p_bat")]]} />
+        <Row compact label={t("rTime")} value={secs} onPick={setSecs}
           options={TIMES.map((s): [number, string] => [s, s < 60 ? `${s} s` : `${s / 60} min`])} />
         {!!thumbs.length && <div className="px-shots">{thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}</div>}
-        <div className="px-hint">{loadMeasure(appid) ? t("hasMeasure") : t("noMeasure")}</div>
-        <div className="px-hint">{t("shotHelps")}</div>
+        <div className="px-hint">{loadMeasure(appid) ? t("hasMeasure") : t("noMeasure")} · {t("shotHelps")}</div>
         <div className="px-qz-row">
           <GButton on disabled={!!pending} onClick={() => { saveAnswers(a, appid); try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ } queueSettings(a); closeModal?.(); }}>{t("send")}</GButton>
         </div>

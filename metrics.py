@@ -338,8 +338,11 @@ class Metrics:
             return ""
         fps, ft = data
         fts = sorted(ft)
-        low = 1000 / fts[min(len(fts) - 1, int(len(fts) * 0.99))]
-        low01 = 1000 / fts[min(len(fts) - 1, int(len(fts) * 0.999))]
+        # 1% low por trechos de ~0,5 s (fps já é a taxa de cada trecho, repetida por quadro):
+        # quadro isolado com framegen mede o ritmo do quadro base (~30), não queda sentida.
+        rates = sorted(fps)
+        low = rates[min(len(rates) - 1, int(len(rates) * 0.01))]
+        low01 = rates[min(len(rates) - 1, int(len(rates) * 0.001))]
         third = max(1, len(fps) // 3)
         mean_ft = sum(ft) / len(ft)
         variance = sum((x - mean_ft) ** 2 for x in ft) / len(ft)

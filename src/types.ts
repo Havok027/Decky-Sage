@@ -10,6 +10,6 @@ export type FgSource = "none" | "native" | "external";
 /** Migração do sim/não antigo: sim vira nativo do jogo, não vira nenhuma. */
 export const fgSource = (v: unknown): FgSource => v === "external" || v === "native" ? v : v === true ? "native" : "none";
 
-/** Respostas do questionário de configurações. fgTotal = FPS total que o usuário vê (opcional, 0 = não informado). */
+/** Respostas do questionário. fgTotal só existe em respostas salvas antigas (campo removido na 0.4.43); leitura mantida para medição antiga sem FPS final. */
 export interface Answers { res: "720p" | "800p" | "1200p"; fps: 30 | 40 | 60 | 120; fg: FgSource; fgTotal?: number; fsr: boolean; up: "none" | "fsr" | "fsr4"; prio: "bat" | "bal" | "perf" | "qual" }
 export const DEFAULT_ANSWERS: Answers = { res: "1200p", fps: 60, fg: "none", fgTotal: 0, fsr: false, up: "none", prio: "bal" };

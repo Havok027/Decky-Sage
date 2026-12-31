@@ -120,7 +120,7 @@ export const weightRule = (a: Answers, m: Measure | null): string => {
  * "Se sobrar" só existe com folga real: abaixo da meta a dica é redução ou troca paga. */
 export const tipRule = (a: Answers, l: Pick<Labels, "spare" | "short">, m?: Measure | null): string => {
   const n = m ? parseMeasure(m.text) : null;
-  const below = !!n && n.avg < a.fps;
+  const below = !!n && !(n.avg >= a.fps * 1.15 && n.low1 >= a.fps); // folga real: média e 1% low
   const by: Record<Answers["prio"], string> = {
     qual: "if FPS is spare, suggest ONE graphics improvement with the highest visual impact; if FPS falls short, suggest the ONE reduction with the smallest visual loss",
     perf: "if FPS is spare, keep the margin (at most one light tip, or none); if FPS falls short, suggest the ONE reduction with the biggest FPS gain",
@@ -128,7 +128,7 @@ export const tipRule = (a: Answers, l: Pick<Labels, "spare" | "short">, m?: Meas
     bat: "if FPS is spare, suggest keeping the margin for battery (at most one light tip, or none); if FPS falls short, suggest the ONE reduction that saves the most power",
   };
   return `Optional tips, following the chosen priority: ${by[a.prio]}. At most ONE tip in "${l.spare}:" and ONE in "${l.short}:", one step only, nothing exaggerated; tips are optional, never count as required changes, never block concluding and never require a new measurement. If there is no spare/shortfall, write only that there is none. `
-    + (below ? `There is NO spare FPS in this measurement (${n!.avg} of ${a.fps} fps): the "${l.spare}:" tip must say there is none, and any tip is a reduction or a trade whose lowering pays for the raise, named in the tip. ` : "");
+    + (below ? `There is NO spare FPS in this measurement (${n!.avg} avg, 1% low ${n!.low1}, target ${a.fps} fps): the "${l.spare}:" tip must say there is none, and any tip is a reduction or a trade whose lowering pays for the raise, named in the tip. ` : "");
 };
 
 /** Limpa a resposta da IA antes de mostrar/salvar: ajuste obrigatório só dentro do bloco
@@ -165,7 +165,8 @@ export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"], sessio
   // Abaixo da meta: subida só como troca paga (motivo cita o pagamento e há redução na resposta)
   // ou textura com VRAM folgada. Sem isso, o bloco é cortado. Na dúvida de direção, não corta.
   const n = ctx?.measure ? parseMeasure(ctx.measure.text) : null;
-  const below = !!ctx && !!n && n.avg < ctx.target;
+  const belowAvg = !!ctx && !!n && n.avg < ctx.target;
+  const noSpare = !!ctx && !!n && !(n.avg >= ctx.target * 1.15 && n.low1 >= ctx.target);
   const vram = ctx?.measure ? Number(ctx.measure.text.match(/VRAM used %: avg ([\d.]+)/)?.[1] ?? 0) : 0;
   const allBlocks: string[][] = [];
   const srcLines = text.split("\n");
@@ -196,7 +197,7 @@ export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"], sessio
       const tip = rest.join(":").split(";")[0].trim(); // uma dica só, sem lista
       if (fg === "external" && fgOn.test(tip) && turnOn.test(tip)) { out.push(`${head}: —`); continue; }
       // sem folga real não há "se sobrar": só redução ou troca paga nomeada na dica
-      if (below && isSpare && !/(paga|pago|compensa|troca|offset|paid by|pays for|trade|reduz|baix|lower|reduce|baj)/i.test(tip)) { out.push(`${head}: —`); continue; }
+      if (noSpare && isSpare && !/(paga|pago|compensa|troca|offset|paid by|pays for|trade|reduz|baix|lower|reduce|baj)/i.test(tip)) { out.push(`${head}: —`); continue; }
       out.push(tip ? `${head}: ${tip}` : trimmed);
       continue;
     }
@@ -207,7 +208,7 @@ export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"], sessio
       if (inTips) continue; // dica fora do formato de dica não vira ajuste obrigatório
       if (isRepeatedBlock(block, l, applied)) continue; // já aplicado: a foto guardada mostra o valor antigo, não repetir
       if (fg === "external" && fgOn.test(joined) && turnOn.test(joined)) continue; // nunca ligar FG nativo com externo ativo
-      if (below && blockDirection(block, l) > 0 && !paidTrade(block)) continue; // subida sem pagamento abaixo da meta
+      if (belowAvg && blockDirection(block, l) > 0 && !paidTrade(block)) continue; // subida sem pagamento abaixo da meta
       out.push(...block);
       continue;
     }

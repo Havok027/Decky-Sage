@@ -1,4 +1,4 @@
-import { ModalRoot, Navigation, showModal, TextField } from "@decky/ui";
+import { ModalRoot, Navigation, showModal } from "@decky/ui";
 import { useState } from "react";
 import { t } from "./i18n";
 import { loadAnswers, Row, saveAnswers } from "./Questionnaire";
@@ -55,11 +55,6 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
           options={[["none", t("upNone")], ["fsr", t("upFsr")], ["fsr4", t("upFsr4")]]} />
         <Row label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })} cols="g3"
           options={[["none", t("fgNone")], ["native", t("fgNative")], ["external", t("fgExternal")]] as Array<[FgSource, string]>} />
-        {a.fg === "external" && <>
-          <TextField label={t("rFgTotal")} value={a.fgTotal ? String(a.fgTotal) : ""}
-            onChange={(e) => setA({ ...a, fgTotal: Math.max(0, Math.min(999, Number(e.target.value.replace(/\D/g, "")) || 0)) })} />
-          <div className="px-hint">{t("fgTotalHint")}</div>
-        </>}
         <Row label={t("rTime")} value={secs} onPick={setSecs} cols="g3" options={TIMES.map((s): [number, string] => [s, fmtTime(s)])} />
         {(!!session?.thumbs.length && !attached.length || !!attached.length) && (
           <div className="px-shots">

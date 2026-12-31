@@ -258,7 +258,7 @@ export const listen = async (key: number) => {
   if (!ok) notify("PLAY");
 };
 
-interface Outgoing { question: string; audio: number; shots: Shot[]; extra?: string; metrics?: number; proton?: boolean; target?: number; clean?: (text: string) => string }
+interface Outgoing { question: string; audio: number; shots: Shot[]; extra?: string; metrics?: number; proton?: boolean; target?: number; clean?: (text: string) => string; mustChange?: boolean }
 
 let run = 0;
 let retry: { out: Outgoing; keepDraft: boolean } | null = null;
@@ -301,7 +301,17 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<string> => {
       restore();
       return "";
     }
-    const replyText = out.clean ? out.clean(r.text ?? "") : (r.text ?? ""); // conferida antes de mostrar e salvar
+    let replyText = out.clean ? out.clean(r.text ?? "") : (r.text ?? ""); // conferida antes de mostrar e salvar
+    if (out.mustChange && !hasAdjustBlock(replyText, optLabels())) {
+      // Abaixo da tolerância "nada a mudar" não conclui: pede de novo uma vez, exigindo redução.
+      const again = await ask(out.question, chatGame(), hasAudio, shot, last?.thumb ?? "", last?.photo ?? "", state.spoiler,
+        (out.extra ?? "") + " [Retry: your previous reply proposed NO change, but the plugin measurement is BELOW tolerance, so concluding is not allowed. Reply again in the exact same format with at least one mandatory reduction block aimed at stability/1% low. Do not write that nothing must change.]",
+        out.metrics ?? 0, lang(), chatAppId(), !!out.proton, activeChat, out.target ?? 0, out.shots.slice(0, -1).map((x) => [x.photo, x.thumb]), viewing()).catch(() => null);
+      if (id !== run) return "";
+      if (again && !again.error) replyText = out.clean ? out.clean(again.text ?? "") : (again.text ?? "");
+      if (!hasAdjustBlock(replyText, optLabels()))
+        replyText = replyText.split("\n").filter((l) => l.trim() !== t("setNone")).join("\n").trim() + `\n\n⚠ ${t("sessNoProposal")}`;
+    }
     update({
       messages: [...state.messages,
         { role: "user", text: `${shot ? `📷${thumbs.length > 1 ? `×${thumbs.length}` : ""} ` : ""}${hasAudio ? "🎤 " : ""}${out.question}`.trim(), clip: r.clip, thumb: thumbs[0], thumbs: thumbs.length > 1 ? thumbs : undefined },
@@ -554,7 +564,7 @@ export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adj
   const sessionText = session?.perf.length ? sessionContext(session, "perf", adjustedOnly, compareMeasures(before, measured), changeLabels()) : "";
   const extra = bottleneckRequest(game, dev, SYMPTOM[sym], a, measured, sessionText, optLabels(), db);
   let repeatOnly = false;
-  const reply = await submit({ question: line, audio: 0, shots, extra, proton: true, target: a.fps, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
+  const reply = await submit({ question: line, audio: 0, shots, extra, proton: true, target: a.fps, mustChange: verdictMeasure(measured, a.fps, a).kind === "below", clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
   if (reply && repeatOnly) { concludeLocal(appid, a, shots, "perf", measured, before, "repeat"); return; } // só repetição: conclui sem ajuste novo, sem salvar rodada
   if (reply) storeSession(appid, a, shots, "perf", { at: Date.now(), asked: line, reply, measure: measured, symptom: sym });
 };
@@ -701,7 +711,7 @@ export const askSettings = async (a: Answers, withShot = false, opts: { shots?: 
     + (shot ? shotMeta(mine.length, measured) : ""); // metadados curtos das até 4 capturas
   update({ waitShot: null });
   let repeatOnly = false;
-  const reply = await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
+  const reply = await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true, mustChange: !!measured && verdictMeasure(measured, a.fps, a).kind === "below", clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
   if (reply && repeatOnly && measured) concludeLocal(appid, a, mine, "config", measured, opts.beforeMeasure ?? null, "repeat"); // só repetição: conclui sem ajuste novo, sem salvar rodada
   else if (reply && shot) storeSession(appid, a, mine, "config", { at: Date.now(), asked: line, reply, measure: measured });
   if (auto && !state.pending && state.shots === mine) await removeShot();

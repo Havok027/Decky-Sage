@@ -157,6 +157,11 @@ export const CSS_ALL = `
 
 .px-qz-row { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .px-qz-row .px-btnrow { margin: 0; }
+/* 0.4.43: pergunta compacta — rótulo e opções na mesma linha, botões menores */
+.px-qz-row.compact { flex-direction: row; align-items: center; gap: 8px; margin-top: 0; }
+.px-qz-row.compact .px-label { flex: none; width: 104px; margin: 0; font-size: 10px; letter-spacing: .8px; }
+.px-qz-row.compact .px-btnrow { flex: 1; min-width: 0; gap: 6px; }
+.px-modal .px-qz-row.compact .px-own { height: 30px !important; min-height: 30px !important; font-size: 12px; padding: 0 4px !important; }
 
 /* ---- 0.1.16: selo do jogo, atalhos recolhidos e compositor ---- */
 .px-badge-row { display: flex; justify-content: center; padding: 2px 0 6px; }

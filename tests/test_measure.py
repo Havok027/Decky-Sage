@@ -36,11 +36,10 @@ class GamescopeSource(unittest.TestCase):
     def test_gamescope_fps_text_avg_and_low(self):
         from metrics import _GamescopeFrames
         frames = _GamescopeFrames.__new__(_GamescopeFrames)
-        frames.ft = [16.7] * 600 + [33.3] * 12
+        frames.ft = [16.7] * 6000 + [33.3] * 600  # queda real sustentada no fim
         frames.error = ""
-        data = frames.data(10, 0)
+        data = frames.data(120, 0)
         text = Metrics._fps_text(data)
-        self.assertIn("FPS (gamescope final displayed frames): avg 59,", text)
         self.assertIn("1% low 30", text)
         self.assertNotIn("frame generation pattern", text)  # já é o final: sem estimativa de base
 
@@ -64,3 +63,17 @@ class GamescopeSource(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LowPorTrechos(unittest.TestCase):
+    def test_framegen_bimodal_low_perto_da_media(self):
+        # caso real: final 60 com ritmo do base ~30 (quadro real + gerado colado)
+        ft = [28.0, 5.3] * 9000  # média ~60 fps, intervalo longo ~36 fps isolado
+        text = Metrics._fps_text((Metrics._rates(ft), ft))
+        self.assertIn("avg 60,", text)
+        self.assertIn("1% low 59", text)  # perto da média, não ~34 do ritmo base
+
+    def test_queda_real_low_baixo(self):
+        ft = [16.7] * 27000 + [33.3] * 900  # 5 min a 60, trecho final a 30
+        text = Metrics._fps_text((Metrics._rates(ft), ft))
+        self.assertIn("1% low 30", text)

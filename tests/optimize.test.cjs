@@ -302,3 +302,26 @@ test("peso dos ajustes: troca paga passa, subida sem pagamento corta (47/60, GPU
   assert.match(cleanOptReply([...base,
     "Ajustar: FILTRAGEM DE TEXTURAS", "De: Anisotrópica 2x → Para: Anisotrópica 8x", "Por quê: nitidez."].join("\n"), l, "none", null, above), /FILTRAGEM/);
 });
+
+test("prioridades: Qualidade low 70%, demais 80%; se sobrar só com folga real", () => {
+  const { verdictMeasure, cleanOptReply } = mod.exports;
+  const m = (avg, low) => ({ at: 1, secs: 300, final: true,
+    text: `FPS (gamescope final displayed frames): avg ${avg}, 1% low ${low}, 0.1% low 30\nCPU temp C: avg 80.0\nGPU temp C: avg 76.0\n- Dominant bottleneck: none found` });
+  assert.strictEqual(verdictMeasure(m(60, 42), 60, { ...a, prio: "qual" }).kind, "tolerance");
+  for (const prio of ["perf", "bal", "bat"])
+    assert.strictEqual(verdictMeasure(m(60, 42), 60, { ...a, prio }).kind, "below", prio);
+  assert.strictEqual(verdictMeasure(m(60, 60), 60, { ...a, prio: "qual" }).kind, "met"); // low novo do framegen
+  const reply = "Se sobrar FPS: Aumente os detalhes para média.\nSe faltar FPS: Reduza a profundidade de campo.";
+  const noSpare = cleanOptReply(reply, l, "external", null, { target: 60, measure: m(60, 34) });
+  assert.match(noSpare, /Se sobrar FPS: —/); // média na meta sem low não é folga
+  const spare = cleanOptReply(reply, l, "external", null, { target: 60, measure: m(75, 65) });
+  assert.match(spare, /Aumente os detalhes/);
+});
+
+test("trava nada-a-mudar: abaixo da tolerância pede de novo e avisa", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "useChat.ts"), "utf8");
+  assert.match(src, /mustChange: verdictMeasure\(measured, a\.fps, a\)\.kind === "below"/);
+  assert.match(src, /mustChange: !!measured && verdictMeasure\(measured, a\.fps, a\)\.kind === "below"/);
+  assert.match(src, /previous reply proposed NO change/);
+  assert.match(src, /sessNoProposal/);
+});
