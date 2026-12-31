@@ -88,6 +88,17 @@ export const fgAccount = (a: Answers, m: Measure | null): string => {
 /** Nunca prometer meta sem a conta fechar. */
 const promiseRule = "Never promise the target FPS unless the plugin-computed account above reaches it; if the account does not reach the target, say so plainly and suggest lowering the target, the render resolution or the upscaler quality instead of promising. ";
 
+/** Conta pronta quando a média bate a meta mas o 1% low fica abaixo da tolerância antiga:
+ * o problema é estabilidade/queda, não média (a IA dizia "meta com estabilidade" a 60/42).
+ * Em Qualidade visual, média na meta + low >= 70% já é tolerância do plugin: nada obrigatório. */
+export const stabilityAccount = (a: Answers, m: Measure | null): string => {
+  const n = m ? parseMeasure(m.text) : null;
+  if (!n || n.avg < a.fps || n.low1 >= a.fps * 0.8) return "";
+  if (a.prio === "qual" && n.low1 >= a.fps * 0.7)
+    return `Plugin-computed account: average ${n.avg} fps at the ${a.fps} fps target with 1% low ${n.low1}; for the visual-quality priority the plugin already accepts this as tolerance, so NO mandatory change: do not repeat earlier changes. `;
+  return `Plugin-computed account: average ${n.avg} fps already at the ${a.fps} fps target, but 1% low ${n.low1} is below the ${Math.round(a.fps * 0.8)} fps tolerance: the problem is stability/drops, NOT the average; do NOT claim the target was met with stability, and focus any new step on raising the 1% low. `;
+};
+
 /** Dicas opcionais Se sobrar/Se faltar conforme a prioridade: 1 cada, um degrau, nada exagerado. */
 export const tipRule = (a: Answers, l: Pick<Labels, "spare" | "short">): string => {
   const by: Record<Answers["prio"], string> = {
@@ -102,7 +113,8 @@ export const tipRule = (a: Answers, l: Pick<Labels, "spare" | "short">): string 
 /** Limpa a resposta da IA antes de mostrar/salvar: ajuste obrigatório só dentro do bloco
  * Ajustar/De → Para/Por quê; dica só nas linhas Se sobrar/Se faltar (1 cada); com FG externo,
  * qualquer sugestão de ligar o FG nativo é cortada. */
-export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"]): string => {
+export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"], session?: OptSession | null): string => {
+  const applied = session ? appliedChanges(session) : [];
   const fgOn = /(gera|frame\s*gen|fg\b)/i;
   const turnOn = /(lig|ativ|habilit|enable|turn on|activ|encend)/i;
   const out: string[] = [];
@@ -128,6 +140,7 @@ export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"]): strin
       const joined = block.join(" ");
       i += 2;
       if (inTips) continue; // dica fora do formato de dica não vira ajuste obrigatório
+      if (isRepeatedBlock(block, l, applied)) continue; // já aplicado: a foto guardada mostra o valor antigo, não repetir
       if (fg === "external" && fgOn.test(joined) && turnOn.test(joined)) continue; // nunca ligar FG nativo com externo ativo
       out.push(...block);
       continue;
@@ -145,9 +158,13 @@ export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"]): strin
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 };
 
+/** A resposta tem algum bloco Ajustar? (para detectar "só repetição" após a limpeza) */
+export const hasAdjustBlock = (text: string, l: Pick<Labels, "adjust">): boolean =>
+  text.split("\n").some((line) => line.trim().startsWith(`${l.adjust}:`));
+
 export const settingsRequest = (game: string, dev: string, a: Answers, shot: boolean, m: Measure | null, l: Labels, session = ""): string => {
   return `[Settings request. Game: ${game}. Device: ${dev}. Game render resolution: ${a.res}. Target FPS: ${a.fps}. `
-    + fgAccount(a, m) + promiseRule
+    + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule
     + `FSR 4 mod: ${a.fsr ? "yes, enabled by the user" : "no"}. Priority: ${PRIORITY[a.prio]}. `
     + "Do NOT default everything to Low: use Low only for a heavy option when the priority or the target requires it. "
     + (session ? session : "Ignore settings recommended earlier in this chat. ")
@@ -251,6 +268,7 @@ export const sessionContext = (s: OptSession, origin: "config" | "perf", adjuste
     + (adjustedOnly
       ? "The user confirms they changed ONLY what was asked last time and nothing else; the screenshots may still show the old values, so trust the previous recommendation below for the current values. "
       : "")
+    + appliedContext(s)
     + `Previous request: ${last.asked}\nPrevious recommendation:\n${last.reply}\n`
     + (comparison ? `${comparison} ` : "")
     + antiFlip(s)
@@ -289,6 +307,9 @@ export const verdictMeasure = (m: Measure | null, target: number, a?: Answers): 
   if (hot || blocking) return { ...base, kind: "below" };
   if (!heatWarn && avg >= target * 1.15 && low1 >= target) return { ...base, kind: "headroom" };
   if (avg >= target && low1 >= target * 0.85) return { ...base, kind: "met" };
+  // Qualidade visual (objetivo de gráfico): média na meta + 1% low >= 70% já conclui
+  // (caso real 60/42 bem jogável). Equilibrado/Desempenho/bateria mantêm o critério abaixo.
+  if (a?.prio === "qual" && avg >= target && low1 >= target * 0.7) return { ...base, kind: "tolerance" };
   if (avg >= target * 0.95 && low1 >= target * 0.8) return { ...base, kind: "tolerance" };
   return { ...base, kind: "below" };
 };
@@ -299,6 +320,49 @@ export const smallGain = (before: Measure | null, after: Measure | null): boolea
   const a = after ? parseMeasure(after.text) : null;
   return !!b && !!a && b.avg > 0 && (a.avg - b.avg) / b.avg < 0.03;
 };
+/** Normaliza parâmetro/valor para comparar repetição: caixa, acentos, colchetes e pontuação fora. */
+const normChange = (x: string): string => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[\[\](){}"'`]/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+
+export interface AppliedChange { param: string; to: string }
+/** Ajustes já aplicados (parâmetro = valor Para mais recente) dos runs config+perf, em ordem.
+ * Lê bloco Ajustar/De → Para e formato antigo com "|"; dicas Se sobrar/faltar não entram. */
+export const appliedChanges = (s: OptSession): AppliedChange[] => {
+  const byParam = new Map<string, AppliedChange>();
+  const runs = [...s.config, ...s.perf].sort((x, y) => x.at - y.at);
+  for (const run of runs) {
+    const lines = run.reply.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (/^(Se sobrar|Se faltar|If spare|If short|Si sobran|Si faltan)/i.test(line)) continue;
+      const block = line.match(/^(?:Ajustar|Adjust)\s*:\s*(.+?)\s*$/i);
+      if (block) {
+        const to = (lines[i + 1] ?? "").match(/(?:→|->)\s*(?:Para|To)\s*:\s*(.+?)\s*$/i)?.[1];
+        if (to) byParam.set(normChange(block[1]), { param: block[1].trim(), to: to.trim() });
+        continue;
+      }
+      const parts = line.split("|").map((x) => x.trim());
+      if (parts.length >= 3 && parts[0] && parts[2] && !/^(FPS|TDP|Proton)$/i.test(parts[0]))
+        byParam.set(normChange(parts[0]), { param: parts[0], to: parts[2] });
+    }
+  }
+  return Array.from(byParam.values()).slice(-12);
+};
+/** Bloco repetido: mesmo parâmetro normalizado e mesmo Para já aplicado. Degrau novo passa. */
+const isRepeatedBlock = (block: string[], l: Labels, applied: AppliedChange[]): boolean => {
+  if (!applied.length) return false;
+  const param = block[0]?.trim().slice(l.adjust.length + 1).trim() ?? "";
+  const to = (block[1] ?? "").match(/(?:→|->)\s*[^:]+:\s*(.+?)\s*$/)?.[1] ?? "";
+  return applied.some((x) => normChange(x.param) === normChange(param) && normChange(x.to) === normChange(to));
+};
+/** Lista explícita de já aplicados para o pedido: vale acima da foto guardada (valor antigo). */
+const appliedContext = (s: OptSession): string => {
+  const applied = appliedChanges(s);
+  return applied.length
+    ? `Already applied by the user (CURRENT values, they override the saved screenshots, which still show the old values): ${applied.map((x) => `${x.param} = ${x.to}`).join("; ")}. NEVER suggest any of these same changes again; a further change to the same parameter is allowed only as a NEW step starting from the applied value, with relevant expected gain. `
+    : "";
+};
+
 /** Parâmetros já alterados nas rodadas anteriores (anti-volta entre fases). Lê o formato em blocos
  * ("Ajustar: X" / "Adjust: X") e o antigo com "|" das sessões já guardadas. */
 export const changedParams = (s: OptSession): string[] => {
@@ -324,7 +388,7 @@ const antiFlip = (s: OptSession): string => {
 /** Pedido de melhoria gráfica: só a pedido do usuário, folga como orçamento, no máximo 2 itens. */
 export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure, headroom: number, session: string, l: ChangeLabels): string =>
   `[Graphics improvement request, explicitly asked by the user because the game already meets its target. Game: ${game}. Device: ${dev}. `
-  + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + promiseRule + `Measured headroom budget: about ${headroom}% FPS above the target; spend at most that budget and keep the 1% low at or above the target. `
+  + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + `Measured headroom budget: about ${headroom}% FPS above the target; spend at most that budget and keep the 1% low at or above the target. `
   + (session ? `${session}` : "The attached screenshots are the saved settings screens: use them ONLY to know which options exist and their current values. ")
   + `Measured on this device just now, playing ${m.secs} s (aggregates only, no raw log):\n${m.text}\n`
   + "Suggest ONLY 1 or 2 improvements with the highest visual impact that fit the headroom budget. Never list an option that stays the same, and never lower anything in this request. "
@@ -335,7 +399,7 @@ export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure
 /** Pedido da sessão de gargalo: a foto guardada serve só para a IA saber as opções a alterar. */
 export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, l: Labels, db = ""): string => {
   return `[Bottleneck request. Game: ${game}. Device: ${dev}. Reported problem: ${symptom}. `
-    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + promiseRule
+    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule
     + (session ? `${session}` : "The attached screenshots are the game's settings screens: use them ONLY to know which options exist and their current values. ")
     + `Measured on this device just now, playing ${m.secs} s (initial loading/shader window already discarded; aggregates only, no raw log):\n${m.text}\n`
     + "Use the plugin's Findings and the Dominant bottleneck line; never contradict them. List a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; if no bottleneck was found, say so and offer only optional improvements, clearly marked optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. "

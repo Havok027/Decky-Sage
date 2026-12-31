@@ -217,3 +217,50 @@ test("campo FPS total some no modo MAKO nos dois formulários", () => {
   const chat = fs.readFileSync(path.join(__dirname, "..", "src", "useChat.ts"), "utf8");
   assert.strictEqual(chat.split("mako: await launchHasMako(appid)").length - 1, 3); // marca na captura, nos 3 fluxos
 });
+
+test("60/42 conclui só em Qualidade visual; repetido cortado, degrau novo mantido", () => {
+  const { verdictMeasure, appliedChanges, cleanOptReply, hasAdjustBlock, sessionContext, settingsRequest } = mod.exports;
+  const m = (avg, low) => ({ at: 1, secs: 60,
+    text: `FPS (MangoHud log): avg ${avg}, 1% low ${low}, 0.1% low 30\nCPU temp C: avg 80.0\nGPU temp C: avg 75.0\n- Dominant bottleneck: none found` });
+  // caso real: 60/42 bem jogável em Qualidade visual (prio qual) conclui; outras prioridades não
+  assert.strictEqual(verdictMeasure(m(60, 42), 60, { ...a, prio: "qual" }).kind, "tolerance");
+  assert.strictEqual(verdictMeasure(m(60, 42), 60, { ...a, prio: "bal" }).kind, "below");
+  assert.strictEqual(verdictMeasure(m(60, 42), 60, { ...a, prio: "perf" }).kind, "below");
+  assert.strictEqual(verdictMeasure(m(60, 42), 60, { ...a, prio: "bat" }).kind, "below");
+  assert.strictEqual(verdictMeasure(m(60, 41), 60, { ...a, prio: "qual" }).kind, "below"); // abaixo de 70%
+  assert.strictEqual(verdictMeasure(m(57, 42), 60, { ...a, prio: "qual" }).kind, "below"); // média fora da meta
+  assert.strictEqual(verdictMeasure(m(58, 50), 60, { ...a, prio: "bal" }).kind, "tolerance"); // tolerância antiga intacta
+  // já aplicado: bloco + formato antigo, dica não entra, mais recente vence
+  const s = { at: 1, answers: a, thumbs: ["data:x"], perf: [],
+    config: [{ at: 1, asked: "q", measure: m(50, 40), reply: [
+      "Ajustar: Qualidade das sombras", "De: [Alta] → Para: [Média]", "Por quê: GPU", "",
+      "Ajustar: Pontos de luz ativos", "De: [Alta] (40) → Para: [Média] (20)", "Por quê: iluminação", "",
+      "Se faltar FPS: baixar Reflexos para Baixo"].join("\n") },
+    { at: 2, asked: "q", measure: m(55, 40), reply: "Reflexos | Alto | Médio | gargalo" }] };
+  assert.deepStrictEqual(appliedChanges(s), [
+    { param: "Qualidade das sombras", to: "[Média]" },
+    { param: "Pontos de luz ativos", to: "[Média] (20)" },
+    { param: "Reflexos", to: "Médio" }]);
+  // contexto: já aplicado acima da foto, proibido repetir
+  const ctx = sessionContext(s, "config", true, "", l);
+  assert.match(ctx, /Already applied by the user \(CURRENT values, they override the saved screenshots/);
+  assert.match(ctx, /Qualidade das sombras = \[Média\]/);
+  assert.match(ctx, /NEVER suggest any of these same changes again/);
+  // resposta repetida do caso real é cortada; degrau novo (Média -> Baixa) fica
+  const reply = ["Só mudanças", "",
+    "Ajustar: Qualidade das sombras", "De: [Alta] → Para: [Média]", "Por quê: alinhar", "",
+    "Ajustar: Pontos de luz ativos", "De: [Alta] (40) → Para: [Média] (20)", "Por quê: prévio", "",
+    "Ajustar: Qualidade das sombras", "De: [Média] → Para: [Baixa]", "Por quê: estabilidade", "",
+    "Se sobrar FPS: subir Distância de renderização", "Se faltar FPS: baixar Limite de resolução 3D"].join("\n");
+  const clean = cleanOptReply(reply, l, "none", s);
+  assert.strictEqual(clean.split("Ajustar: Qualidade das sombras").length - 1, 1);
+  assert.match(clean, /De: \[Média\] → Para: \[Baixa\]/);
+  assert.doesNotMatch(clean, /Pontos de luz ativos/);
+  // só repetição: nenhum bloco sobra (useChat conclui sem ajuste novo)
+  const onlyRepeat = cleanOptReply(reply.split("\n").slice(0, 9).join("\n"), l, "none", s);
+  assert.strictEqual(hasAdjustBlock(onlyRepeat, l), false);
+  // conta de estabilidade para quem ainda chama a IA (Equilibrado 60/42)
+  const req = settingsRequest("Jogo", "Legion Go", { ...a, prio: "bal" }, true, m(60, 42), l);
+  assert.match(req, /problem is stability\/drops, NOT the average/);
+  assert.match(req, /do NOT claim the target was met with stability/);
+});
