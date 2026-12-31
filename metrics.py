@@ -182,19 +182,13 @@ class Metrics:
                 os.chown(folder, st.st_uid, st.st_gid)
         except OSError:
             pass
-        env = f"MANGOHUD_CONFIG=output_folder={folder},autostart_log=1"
+        env = f'MANGOHUD_CONFIG="{self._config(folder)}"'
         script = self._script(folder)
         return {"script": script, "found": bool(files), "path": max(files, key=os.path.getmtime) if files else "", "cmd": f"{env} mangohud %command%",
                 "env": env, "folder": folder, "launched": self._launched(folder), "timer_error": self.timer_error}
 
-    def _script(self, folder: str) -> str:
-        """Wrapper curto (~/.dsmango): comandos de inicialização grandes não precisam carregar o MangoHud inteiro."""
-        if not self.home:
-            return ""
-        path = os.path.join(self.home, ".dsmango")
-        body = ("#!/bin/sh\n"
-                f'export MANGOHUD_CONFIG="${{MANGOHUD_CONFIG:+$MANGOHUD_CONFIG,}}output_folder={folder},autostart_log=1"\n'
-                'exec mangohud "$@"\n')
+    def _config(self, folder: str) -> str:
+        """Config de medição única: o wrapper .dsmango e o env depois do mako-run usam a mesma."""
         # cronômetro na tela: o MangoHud só mostra "exec" com legacy_layout=0, por isso os itens vêm listados.
         # O MANGOHUD_CONFIG separa itens por vírgula e o exec roda via shell: caminho com espaço/vírgula/aspas
         # quebraria a config inteira, então nesse caso fica só o marcador "Sage" (fallback seguro).
@@ -202,8 +196,17 @@ class Metrics:
         exec_part = f",exec=cat {timer}" if re.fullmatch(r"[A-Za-z0-9/._-]+", timer) else ""
         # font_size maior só nesta config de medição: o cronômetro "Sage MM:SS" ficava pequeno demais
         # na tela do aparelho (foto de teste); o overlay do usuário fora da medição não muda.
-        hud = f",legacy_layout=0,font_size=32,gpu_stats,gpu_temp,cpu_stats,cpu_temp,ram,fps,frametime,custom_text=Sage{exec_part}"
-        body = body.replace('autostart_log=1"', f'autostart_log=1{hud}"')
+        return (f"output_folder={folder},autostart_log=1,legacy_layout=0,font_size=32,"
+                f"gpu_stats,gpu_temp,cpu_stats,cpu_temp,ram,fps,frametime,custom_text=Sage{exec_part}")
+
+    def _script(self, folder: str) -> str:
+        """Wrapper curto (~/.dsmango): comandos de inicialização grandes não precisam carregar o MangoHud inteiro."""
+        if not self.home:
+            return ""
+        path = os.path.join(self.home, ".dsmango")
+        body = ("#!/bin/sh\n"
+                f'export MANGOHUD_CONFIG="${{MANGOHUD_CONFIG:+$MANGOHUD_CONFIG,}}{self._config(folder)}"\n'
+                'exec mangohud "$@"\n')
         try:
             if _read(path) != body.strip():
                 with open(path, "w", encoding="utf-8") as fh:
