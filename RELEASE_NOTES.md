@@ -1,7 +1,5 @@
-# Decky-Sage 0.4.36
+# Decky-Sage 0.4.37
 
-- Com MAKO/Lossless Scaling, o Avaliar liga o MangoHud depois do mako-run (env colado no jogo), sem depender da configuração do MAKO e sem quebrar a abertura. Sem MAKO, continua o wrapper de sempre.
-- O botão Avaliar relê o comando real do jogo ao abrir a página e ao voltar a ela: ON/OFF nunca mostra estado velho. Ligar e desligar partem do comando atual, preservando edições manuais nas opções de inicialização.
-- O formulário pergunta a fonte da geração de quadros: Não, Nativo do jogo ou Externo (Lossless/MAKO). Com FG externo, o plugin nunca sugere ligar o FG nativo, trata o log como FPS base e usa o campo opcional "FPS total que você vê" para julgar a meta pelo FPS final.
-- A IA recebe a conta pronta (base, total e meta) e não pode prometer a meta se a conta não fecha.
-- "Se sobrar FPS" e "Se faltar FPS" continuam como dica opcional, no máximo uma de cada, seguindo a prioridade escolhida e sem exagero. Ajuste obrigatório só dentro do bloco Ajustar/De → Para/Por quê.
+- Via MAKO, o MangoHud fica depois da geração de quadros e o log conta os quadros finais exibidos, os mesmos da Steam. A medição preparada pelo MAKO passa a ser marcada e a meta, a tolerância e a folga são julgadas direto pelo log, sem dobrar e sem pedir o campo "FPS total que você vê" (ele só aparece fora do modo MAKO).
+- A IA recebe a conta certa nesse modo: log já é o FPS final com FG externo, base real desconhecida, sem julgar base mínima pelo log e sem sugerir ligar o FG nativo.
+- Fora do MAKO, nada muda: com FG externo o log continua sendo a base e o total informado continua valendo para julgar a meta. Medição antiga, sem a marca do MAKO, não vira final retroativamente.
