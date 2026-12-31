@@ -3,6 +3,13 @@ import glob
 import math
 import os
 import re
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -50,8 +57,163 @@ def _summary(name: str, v: List[float]) -> str:
     return out
 
 
+def _wl_msg(obj: int, opcode: int, payload: bytes = b"") -> bytes:
+    return struct.pack("<IHH", obj, opcode, 8 + len(payload)) + payload
+
+
+def _wl_str(text: str) -> bytes:
+    raw = text.encode() + b"\0"
+    return struct.pack("<I", len(raw)) + raw + b"\0" * (-len(raw) % 4)
+
+
+def _wl_events(sock: socket.socket, buf: bytes, timeout: float) -> Tuple[List[Tuple[int, int, bytes]], bytes]:
+    sock.settimeout(timeout)
+    try:
+        chunk = sock.recv(65536)
+    except socket.timeout:
+        return [], buf
+    if not chunk:
+        raise ConnectionError("gamescope closed the connection")
+    buf += chunk
+    out: List[Tuple[int, int, bytes]] = []
+    while len(buf) >= 8:
+        obj, opcode, size = struct.unpack_from("<IHH", buf)
+        if size < 8 or len(buf) < size:
+            break
+        out.append((obj, opcode, buf[8:size]))
+        buf = buf[size:]
+    return out, buf
+
+
+def _gamescope_child(appid: int) -> int:
+    """Filho: imprime o frametime (ns) de cada quadro final do jogo, lido do protocolo de controle
+    do gamescope (gamescope_control.request_app_performance_stats, v6+): é o mesmo tempo de quadro
+    que o overlay da Steam recebe, depois de mod/FG. Processo separado para não perder quadros com
+    o backend ocupado; o pai mata o grupo ao parar. Erro sai como linha "ERR ..." e código != 0."""
+    # ids fixos do cliente Wayland: display=1, registry=2, callback de sync=3, gamescope_control=4
+    paths = [p for p in sorted(glob.glob("/run/user/*/gamescope-[0-9]*")) if not p.endswith((".lock", "-ei"))]
+    last = "no gamescope socket found"
+    for path in paths:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(2.0)
+            sock.connect(path)
+            sock.sendall(_wl_msg(1, 1, struct.pack("<I", 2)) + _wl_msg(1, 0, struct.pack("<I", 3)))
+            buf, control, synced = b"", None, False
+            deadline = time.monotonic() + 2.0
+            while not synced and time.monotonic() < deadline:
+                events, buf = _wl_events(sock, buf, 0.5)
+                for obj, opcode, data in events:
+                    if obj == 2 and opcode == 0 and len(data) >= 8:  # registry.global
+                        name, slen = struct.unpack_from("<II", data)
+                        iface = data[8:8 + max(0, slen - 1)].decode("utf-8", "ignore")
+                        voff = 8 + ((slen + 3) & ~3)
+                        if iface == "gamescope_control" and len(data) >= voff + 4:
+                            control = (name, struct.unpack_from("<I", data, voff)[0])
+                    elif obj == 3:
+                        synced = True
+            if not control or control[1] < 6:
+                last = "gamescope_control v6+ not offered"
+                sock.close()
+                continue
+            name, version = control
+            sock.sendall(_wl_msg(2, 0, struct.pack("<I", name) + _wl_str("gamescope_control")
+                                 + struct.pack("<II", min(version, 7), 4)))
+            # pede o próximo quadro; cada resposta limpa o pedido, então pede de novo na hora
+            sock.sendall(_wl_msg(4, 6, struct.pack("<I", appid)))
+            asked = time.monotonic()
+            while True:
+                events, buf = _wl_events(sock, buf, 0.25)
+                for obj, opcode, data in events:
+                    if obj == 4 and opcode == 3 and len(data) >= 12:  # app_performance_stats
+                        answered, lo, hi = struct.unpack_from("<III", data)
+                        if answered == appid:
+                            print(hi << 32 | lo, flush=True)
+                            sock.sendall(_wl_msg(4, 6, struct.pack("<I", appid)))
+                            asked = time.monotonic()
+                if time.monotonic() - asked > 2.0:  # sem resposta: pede de novo, sem travar
+                    sock.sendall(_wl_msg(4, 6, struct.pack("<I", appid)))
+                    asked = time.monotonic()
+        except (OSError, ConnectionError, struct.error) as err:
+            last = str(err) or err.__class__.__name__
+            sock.close()
+    print(f"ERR {last}", flush=True)
+    return 1
+
+
+class _GamescopeFrames:
+    """Coleta os frametimes do filho durante a medição; stop() mata o grupo inteiro, sem órfão."""
+
+    def __init__(self, appid: str, drop: int = 0) -> None:
+        self.ft: List[float] = []  # frametime ms por quadro, já sem a janela inicial
+        self._drop = drop
+        self.error = ""
+        self._proc: Optional[subprocess.Popen] = None
+        self._thread: Optional[threading.Thread] = None
+        self._t0 = time.monotonic()
+        if not appid.isdigit() or int(appid) <= 0:
+            self.error = "no appid"
+            return
+        python = shutil.which("python3", path="/usr/bin:/bin") or sys.executable
+        try:
+            self._proc = subprocess.Popen(
+                [python, os.path.abspath(__file__), "--gamescope-frames", appid],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+        except OSError as err:
+            self.error = str(err)
+            return
+        self._thread = threading.Thread(target=self._read, daemon=True, name="sage-gamescope")
+        self._thread.start()
+
+    def _read(self) -> None:
+        proc = self._proc
+        if not proc or not proc.stdout:
+            return
+        try:
+            for line in proc.stdout:
+                text = line.decode("utf-8", "ignore").strip()
+                if text.startswith("ERR"):
+                    self.error = text[3:].strip() or "gamescope unavailable"
+                elif text.isdigit():
+                    ns = int(text)
+                    # descarta lixo/pausa absurda e a janela inicial (loading/shader): não inventa quadro
+                    if 0 < ns < 5_000_000_000 and time.monotonic() - self._t0 >= self._drop:
+                        self.ft.append(ns / 1e6)
+        except (OSError, ValueError):
+            pass
+
+    def stop(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except (OSError, ProcessLookupError):
+                pass
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (OSError, ProcessLookupError):
+                    pass
+                proc.wait(timeout=2.0)
+            if proc.stdout:
+                proc.stdout.close()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+
+    def data(self, seconds: int, drop: int = 0) -> Optional[Tuple[List[float], List[float]]]:
+        """(FPS por trecho, frametime ms) só com amostras suficientes cobrindo a janela; senão None."""
+        window_ms = max(1, seconds - drop) * 1000.0
+        if len(self.ft) < 30 or sum(self.ft) < window_ms * 0.4:
+            return None
+        return Metrics._rates(self.ft), self.ft
+
+
 class Metrics:
-    """Mede o aparelho por alguns segundos (sysfs) e, se existir, lê o log do MangoHud para o FPS."""
+    """Mede o aparelho por alguns segundos (sysfs) e o FPS final pelos quadros do gamescope."""
 
     def __init__(self) -> None:
         self.home = ""
@@ -59,7 +221,6 @@ class Metrics:
         self._gpu = ""
         self._hw: Dict[str, List[str]] = {}
         self._bat = ""
-        self.timer_error = ""  # último erro ao escrever o cronômetro (visível no status/medição, não silencioso)
 
     def _discover(self) -> None:
         if self._found:
@@ -136,194 +297,19 @@ class Metrics:
             out["Battery draw W"] = pw / 1e6 if pw is not None else None
         return out
 
-    def mango_dirs(self) -> List[str]:
-        """Pastas onde o MangoHud grava o log: output_folder dos .conf e das variáveis, e as pastas comuns."""
-        h = self.home
-        confs = [os.environ.get("MANGOHUD_CONFIGFILE", ""), f"{h}/.config/MangoHud/MangoHud.conf",
-                 f"{h}/.var/app/com.valvesoftware.Steam/config/MangoHud/MangoHud.conf"] if h else [os.environ.get("MANGOHUD_CONFIGFILE", "")]
-        found: List[str] = []
-        opts = [os.environ.get("MANGOHUD_CONFIG", "")]
-        for d in glob.glob("/proc/[0-9]*"):  # variáveis do jogo aberto (Opções de inicialização do Steam)
-            try:
-                with open(d + "/environ", "rb") as fh:
-                    for item in fh.read().split(b"\0"):
-                        key, _, val = item.decode("utf-8", "ignore").partition("=")
-                        if key == "MANGOHUD_CONFIG":
-                            opts.append(val)
-                        elif key == "MANGOHUD_CONFIGFILE":
-                            confs.append(val)
-            except OSError:
-                continue
-        for opt in opts:
-            found += [x.partition("=")[2] for x in opt.split(",") if x.strip().startswith("output_folder=")]
-        for conf in confs:
-            for line in _read(conf).splitlines() if conf else []:
-                if line.strip().startswith("output_folder"):
-                    found.append(line.partition("=")[2].strip())
-        found += ["/tmp/MangoHud"] + ([h, os.path.join(h, "MangoHud")] if h else [])
-        dirs: List[str] = []
-        for d in found:
-            d = os.path.expanduser(d.strip().strip("\"'")) if d.strip() else ""
-            if d and d not in dirs and os.path.isdir(d):
-                dirs.append(d)
-        return dirs
 
-    def _logs(self) -> List[str]:
-        return [f for d in self.mango_dirs() for f in glob.glob(os.path.join(d, "*.csv")) if not f.endswith("_summary.csv")]
 
-    def mango_status(self) -> Dict[str, Any]:
-        """Há log do MangoHud? Se não, o comando de inicialização que grava um (sem gastar tokens de IA)."""
-        files = self._logs()
-        folder = self.folder()
-        try:
-            os.makedirs(folder, exist_ok=True)  # o MangoHud não cria a pasta sozinho
-            st = os.stat(self.home) if self.home else None
-            if st:  # o Decky roda como root: a pasta precisa ser do usuário, senão o jogo não consegue gravar o log
-                os.chown(folder, st.st_uid, st.st_gid)
-        except OSError:
-            pass
-        env = f'MANGOHUD_CONFIG="{self._config(folder)}"'
-        script = self._script(folder)
-        return {"script": script, "found": bool(files), "path": max(files, key=os.path.getmtime) if files else "", "cmd": f"{env} mangohud %command%",
-                "env": env, "folder": folder, "launched": self._launched(folder), "timer_error": self.timer_error}
 
-    def _config(self, folder: str) -> str:
-        """Config de medição única: o wrapper .dsmango e o env depois do mako-run usam a mesma."""
-        # cronômetro na tela: o MangoHud só mostra "exec" com legacy_layout=0, por isso os itens vêm listados.
-        # O MANGOHUD_CONFIG separa itens por vírgula e o exec roda via shell: caminho com espaço/vírgula/aspas
-        # quebraria a config inteira, então nesse caso fica só o marcador "Sage" (fallback seguro).
-        timer = self.timer_path()
-        exec_part = f",exec=cat {timer}" if re.fullmatch(r"[A-Za-z0-9/._-]+", timer) else ""
-        # font_size maior só nesta config de medição: o cronômetro "Sage MM:SS" ficava pequeno demais
-        # na tela do aparelho (foto de teste); o overlay do usuário fora da medição não muda.
-        return (f"output_folder={folder},autostart_log=1,legacy_layout=0,font_size=32,"
-                f"gpu_stats,gpu_temp,cpu_stats,cpu_temp,ram,fps,frametime,custom_text=Sage{exec_part}")
 
-    def _script(self, folder: str) -> str:
-        """Wrapper curto (~/.dsmango): comandos de inicialização grandes não precisam carregar o MangoHud inteiro."""
-        if not self.home:
-            return ""
-        path = os.path.join(self.home, ".dsmango")
-        body = ("#!/bin/sh\n"
-                f'export MANGOHUD_CONFIG="${{MANGOHUD_CONFIG:+$MANGOHUD_CONFIG,}}{self._config(folder)}"\n'
-                'exec mangohud "$@"\n')
-        try:
-            if _read(path) != body.strip():
-                with open(path, "w", encoding="utf-8") as fh:
-                    fh.write(body)
-            st = os.stat(self.home)
-            os.chown(path, st.st_uid, st.st_gid)
-            os.chmod(path, 0o755)
-            return path
-        except OSError as err:
-            self.timer_error = f"wrapper: {err}"
-            return ""
 
-    def timer_path(self) -> str:
-        return os.path.join(self.folder(), "sage_timer.txt")
 
-    def set_timer(self, text: str) -> bool:
-        """Texto lido pelo MangoHud; vazio esconde o cronômetro. Cria a pasta antes (o jogo pode não ter
-        criado ainda) e guarda o erro em timer_error em vez de engolir: sem isso o relógio some sem pista."""
-        try:
-            folder = self.folder()
-            os.makedirs(folder, exist_ok=True)
-            if self.home:  # Decky roda como root; a pasta precisa ser do usuário para o jogo gravar o log
-                st = os.stat(self.home)
-                os.chown(folder, st.st_uid, st.st_gid)
-            with open(self.timer_path(), "w", encoding="utf-8") as fh:
-                fh.write(text)
-            os.chmod(self.timer_path(), 0o644)
-            self.timer_error = ""
-            return True
-        except OSError as err:
-            self.timer_error = f"timer: {err}"
-            return False
 
-    def _launched(self, folder: str) -> bool:
-        """Algum processo foi aberto com o nosso MANGOHUD_CONFIG? (o jogo foi reiniciado com o comando)"""
-        mark = f"output_folder={folder}".encode()
-        for d in glob.glob("/proc/[0-9]*"):
-            try:
-                with open(d + "/environ", "rb") as fh:
-                    if any(i.startswith(b"MANGOHUD_CONFIG=") and mark in i for i in fh.read().split(b"\0")):
-                        return True
-            except OSError:
-                continue
-        return False
 
-    def folder(self) -> str:
-        return os.path.join(self.home, "MangoHud") if self.home else "/tmp/MangoHud"
 
-    def active(self) -> bool:
-        return self._launched(self.folder())
 
-    def clear_logs(self) -> None:
-        """Apaga todos os logs da nossa pasta."""
-        for f in glob.glob(os.path.join(self.folder(), "*.csv")):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
 
-    def reset_logs(self) -> None:
-        """Esvazia o log da sessão (fica só o cabeçalho): o jogo continua gravando e a próxima análise mede só dados novos."""
-        for f in glob.glob(os.path.join(self.folder(), "*.csv")):
-            try:
-                with open(f, "rb") as fh:
-                    head = fh.read(8192)
-                idx = head.find(b"\nfps,")
-                end = head.find(b"\n", idx + 1) + 1 if idx >= 0 else 0
-                if end > 0 and not f.endswith("_summary.csv"):
-                    os.truncate(f, end)
-                else:
-                    os.remove(f)
-            except OSError:
-                pass
 
-    def prune_logs(self) -> None:
-        """Apaga os logs antigos da nossa pasta e mantém só o mais recente (o do jogo aberto), para não haver ruído."""
-        files = glob.glob(os.path.join(self.folder(), "*.csv"))
-        keep = max((f for f in files if not f.endswith("_summary.csv")), key=os.path.getmtime, default="")
-        for f in files:
-            if f != keep:
-                try:
-                    os.remove(f)
-                except OSError:
-                    pass
 
-    def _mango_data(self, since: float, window: float) -> Optional[Tuple[List[float], List[float]]]:
-        """(FPS, frametime em ms) por quadro, em ordem, do log mais recente do MangoHud; None sem log."""
-        files = [f for f in self._logs() if os.path.getmtime(f) >= since - 2]
-        if not files:
-            return None
-        path = max(files, key=os.path.getmtime)
-        try:
-            with open(path, "rb") as fh:
-                head = fh.read(4096).decode("utf-8", "ignore").splitlines()
-                fh.seek(0, os.SEEK_END)
-                fh.seek(max(0, fh.tell() - min(60_000_000, max(1_500_000, int(window * 60 * 300)))))
-                tail = fh.read().decode("utf-8", "ignore").replace("\x00", "").splitlines()[1:]  # NUL: log esvaziado com o jogo gravando
-            header = next(line for line in head if line.startswith("fps,"))
-            cols = header.split(",")
-            ift, ife, iel = cols.index("frametime"), cols.index("fps"), cols.index("elapsed")
-            rows = [r.split(",") for r in tail if r and not r.startswith("fps,") and r.count(",") >= len(cols) - 1 and r.split(",")[iel].replace(".", "", 1).isdigit()]
-            end = float(rows[-1][iel])
-            rows = [r for r in rows if end - float(r[iel]) <= window * 1e9]
-            if len(rows) >= 10:
-                # descarta a janela inicial da medição (loading/shader compile): 10% do trecho, no máx. 10 s
-                span = (end - float(rows[0][iel])) / 1e9
-                cut = min(10.0, span * 0.1)
-                if cut > 0:
-                    kept = [r for r in rows if float(r[iel]) - float(rows[0][iel]) >= cut * 1e9]
-                    if len(kept) >= 10:
-                        rows = kept
-            if len(rows) < 10:
-                return None
-            ft = [float(r[ift]) for r in rows]
-            return self._rates(ft), ft
-        except Exception:
-            return None
 
     @staticmethod
     def _rates(ft: List[float]) -> List[float]:
@@ -343,18 +329,8 @@ class Metrics:
         return out
 
     @staticmethod
-    def _fg_estimate(ft: List[float]) -> str:
-        """Frame generation pelo padrão de frametimes: pares alternados longo/curto (quadro real + gerado
-        quase instantâneo). É estimativa a partir do log, não leitura do jogo; sem padrão, nada é afirmado."""
-        pairs = [(ft[i], ft[i + 1]) for i in range(0, len(ft) - 1, 2)]
-        fg = [(a, b) for a, b in pairs if max(a, b) > 8 and min(a, b) < 0.4 * max(a, b)]
-        if len(pairs) < 30 or len(fg) < 0.3 * len(pairs):
-            return ""
-        base_ms = sum(a + b for a, b in fg) / len(fg)
-        if base_ms <= 0:
-            return ""
-        base = 1000 / base_ms
-        return f"; frame generation pattern (estimate): base ~{base:.0f} fps, generated total ~{2 * base:.0f} fps"
+
+    @staticmethod
 
     @staticmethod
     def _fps_text(data: Optional[Tuple[List[float], List[float]]]) -> str:
@@ -369,14 +345,11 @@ class Metrics:
         variance = sum((x - mean_ft) ** 2 for x in ft) / len(ft)
         median = fts[len(fts) // 2]
         peaks = sum(1 for x in ft if x > 2 * median and x > 25)
-        return (f"FPS (MangoHud log): avg {1000 * len(ft) / sum(ft):.0f}, 1% low {low:.0f}, 0.1% low {low01:.0f}, "
+        return (f"FPS (gamescope final displayed frames): avg {1000 * len(ft) / sum(ft):.0f}, 1% low {low:.0f}, 0.1% low {low01:.0f}, "
                 f"min {min(fps):.0f}, max {max(fps):.0f}; frametime avg {mean_ft:.1f} ms, variance {variance:.1f} ms^2 "
                 f"(std {math.sqrt(variance):.1f} ms), stutter peaks {peaks}; first third avg {sum(fps[:third]) / third:.0f} -> last third "
-                f"{sum(fps[-third:]) / third:.0f} ({len(fps)} frames){Metrics._fg_estimate(ft)}")
+                f"{sum(fps[-third:]) / third:.0f} ({len(fps)} frames)")
 
-    def _mango(self, since: float, window: float) -> str:
-        """FPS e 1% low do log mais recente do MangoHud (só existe se o log estiver ligado)."""
-        return self._fps_text(self._mango_data(since, window))
 
     def _power_cap(self) -> float:
         for h in self._hw.get("amdgpu", []):
@@ -529,43 +502,48 @@ class Metrics:
                 return f"{max(a, b)}x{min(a, b)}"
         return ""
 
-    async def sample(self, seconds: int, cancelled: Callable[[], bool], target: int = 0, timer: bool = False) -> Optional[str]:
-        """Texto com média/mín/máx de cada métrica, ou None se for cancelado."""
+    async def sample(self, seconds: int, cancelled: Callable[[], bool], target: int = 0,
+                     appid: str = "") -> Optional[str]:
+        """Texto com média/mín/máx de cada métrica, ou None se for cancelado. O FPS final vem dos
+        quadros do gamescope coletados em paralelo (única fonte, com ou sem mod/FG). Sem amostras
+        suficientes: "FPS: not measured" com o motivo, sem inventar número."""
         await asyncio.to_thread(self._discover)
-        await asyncio.to_thread(self.prune_logs)
-        start = time.time()
+        drop = min(10, seconds // 10) if seconds >= 30 else 0  # janela inicial: loading/shader compile
         prev = await asyncio.to_thread(_stat)
         series: Dict[str, List[float]] = {}
-        for i in range(seconds):
-            if timer:
-                left = seconds - i
-                self.set_timer(f"{left // 60:02d}:{left % 60:02d}")
-            await asyncio.sleep(1)
-            if cancelled():
-                # quem cancela limpa o cronômetro (main.cancel_measure): limpar aqui poderia apagar o
-                # cronômetro de uma medição nova que já começou no lugar desta
-                return None
-            snap = await asyncio.to_thread(self._once, prev)
-            prev = await asyncio.to_thread(_stat)
-            for key, val in snap.items():
-                if val is not None:
-                    series.setdefault(key, []).append(val)
-        # descarta a janela inicial das amostras do sistema também (loading/shader compile)
-        drop = min(10, seconds // 10) if seconds >= 30 else 0
+        frames = _GamescopeFrames(str(appid or ""), drop)
+        try:
+            for _ in range(seconds):
+                await asyncio.sleep(1)
+                if cancelled():
+                    return None
+                snap = await asyncio.to_thread(self._once, prev)
+                prev = await asyncio.to_thread(_stat)
+                for key, val in snap.items():
+                    if val is not None:
+                        series.setdefault(key, []).append(val)
+        finally:
+            await asyncio.to_thread(frames.stop)  # mata o grupo do filho também no cancelamento
         if drop:
             series = {k: v[drop:] for k, v in series.items() if len(v) > drop}
         lines = [_summary(k, v) for k, v in series.items()]
         lines.insert(0, f"Measured over {seconds} s ({len(next(iter(series.values()), []))} samples, 1 per second"
                         + (f", first {drop} s discarded as loading/shader window" if drop else "") + ")")
-        if timer and self.timer_error:
-            lines.append(f"Timer warning: could not write the MangoHud timer ({self.timer_error})")
         status = _read(self._bat + "/status") if self._bat else ""
         if status:
             lines.append(f"Battery status: {status}")
-        if timer:
-            self.set_timer("OK")
-        data = await asyncio.to_thread(self._mango_data, start, seconds)
-        lines.append(self._fps_text(data) or "FPS: not measured")
+        data = frames.data(seconds, drop)
+        if data:
+            lines.append(self._fps_text(data))
+            lines.append("FPS source: gamescope final displayed frames (the same FPS Steam shows, "
+                         "already including any external frame generation): judge the target "
+                         "directly, never double it and never judge a minimum base from it")
+        else:
+            lines.append("FPS: not measured")
+            if frames.error:
+                lines.append(f"Gamescope frame source unavailable: {frames.error}")
         lines += self.findings(series, data, target)
-        await asyncio.to_thread(self.reset_logs)  # o log já foi lido: esvazia, e a próxima análise parte do zero
         return "\n".join(lines)
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--gamescope-frames"]:
+    raise SystemExit(_gamescope_child(int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 0))

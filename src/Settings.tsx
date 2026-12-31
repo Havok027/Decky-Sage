@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import ProviderBar from "./ProviderBar";
 import MessageSettings from "./MessageSettings";
 import { moveTabBy, positionInfo } from "./sidebarPosition";
-import { buttonCorner, buttonOn, CORNERS, setButtonCorner, setButtonOn } from "./otimizar";
 import { setSidebar, sidebarOn, sidebarSupported } from "./sidebar";
 import { importKey, moveProvider, setEnabled, setKey, setAutoswitch, setHistory, setModel, setSearch, setStyle, testKey } from "./api";
 import { lang, t } from "./i18n";
@@ -68,8 +67,6 @@ export default function Settings() {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [general, setGeneral] = useState(true);
   const [side, setSide] = useState(sidebarOn);
-  const [optBtn, setOptBtn] = useState(buttonOn);
-  const [corner, setCorner] = useState(buttonCorner);
   const [place, setPlace] = useState(positionInfo);
   useEffect(() => {
     if (!side) return;
@@ -129,19 +126,6 @@ export default function Settings() {
       {general ? (
         <>
           {row(`${t("autoswitch")}: ${t(auto ? "on" : "off")}`, () => { setAuto(!auto); void setAutoswitch(!auto).then(load); })}
-          {row(`${t("optButton")}: ${t(optBtn ? "on" : "off")}`, () => { setButtonOn(!optBtn); setOptBtn(!optBtn); })}
-          {optBtn && (
-            <>
-              <PanelSectionRow>
-                <div style={{ width: "100%" }}>
-                  <div className="px-label">{t("optCorner")}</div>
-                  <Focusable className="px-btnrow g2">
-                    {CORNERS.map((c) => <GButton key={c} label={c} on={c === corner} onClick={() => { setButtonCorner(c); setCorner(c); }}>{{ tl: "↖", tr: "↗", bl: "↙", br: "↘" }[c]}</GButton>)}
-                  </Focusable>
-                </div>
-              </PanelSectionRow>
-            </>
-          )}
           {sidebarSupported() && row(`${t("sidebar")}: ${t(side ? "on" : "off")}`, () => { setSidebar(!side); setSide(!side); })}
           {sidebarSupported() && side && (
             <PanelSectionRow>

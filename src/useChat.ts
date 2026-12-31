@@ -1,11 +1,11 @@
 import { addEventListener, removeEventListener, toaster } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
-import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, shotFull, pinShots, unpinShots, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
-import { launchHasMako, watchLaunch } from "./launch";
-import { bottleneckRequest, cleanOptReply, clearSession, compareMeasures, hasAdjustBlock, loadMeasure, loadSession, logSummary, MAX_ROUNDS, qualityRequest, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
+import { ask, cancelAsk, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, shotFull, pinShots, unpinShots, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
+import { setPanelCheck, stopMeasureTimer } from "./measureTimer";
+import { bottleneckRequest, cleanOptReply, clearSession, compareMeasures, hasAdjustBlock, loadMeasure, loadSession, logSummary, MAX_ROUNDS, measureIsFinal, qualityRequest, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
 import type { Measure, OptSession, SessionRun } from "./optimizeData";
-import { captureLog, measureSecs, newCapture, skipWarmup, sleep } from "./capture";
+import { captureLog, measureSecs, newCapture, NO_FPS, skipWarmup, sleep } from "./capture";
 import { protonInfo } from "./protondb";
 import { lang, langSetting, saveLangSetting, setAiName, t } from "./i18n";
 import type { Answers, ModelInfo, Msg } from "./types";
@@ -23,7 +23,7 @@ function loadSpoiler(): boolean {
 /** Estado único do chat, compartilhado entre o menu rápido e a tela cheia. */
 export const MAX_SHOTS = 4;
 interface Shot { thumb: string; photo: string }
-let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string; mango?: boolean; verify?: boolean; mismatch?: boolean } | null, capture: "" as "" | "warmup" | "measure" };
+let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string; measure?: boolean; verify?: boolean; mismatch?: boolean } | null, capture: "" as "" | "warmup" | "measure" };
 const subscribers = new Set<() => void>();
 const update = (patch: Partial<typeof state>) => {
   state = { ...state, ...patch };
@@ -112,6 +112,7 @@ const remember = (thumb: string, photo: string) => {
 const onScreen = new Set<string | object>();
 export const setPanelVisible = (panel: string | object, visible: boolean) => { if (visible) onScreen.add(panel); else onScreen.delete(panel); };
 export const anyPanelVisible = (): boolean => onScreen.size > 0;
+setPanelCheck(anyPanelVisible); // timer da medição some com painel/QAM aberto
 
 /** Copia o texto (clipboard; se falhar, seleção temporária). */
 export const copyText = async (text: string) => {
@@ -237,17 +238,13 @@ const onLimit = (level: number) => {
 };
 addEventListener("gemi_audio_level", onLimit);
 
-/** Sessão do jogo com o nosso MangoHud acabou (fechou ou reiniciou): restaura as opções e apaga o log. */
-const launchWatcher = setInterval(() => {
-  void watchLaunch(mangoActive, mangoClean).then((done) => { if (done) notify("restored"); }).catch(() => {});
-}, 6000);
 
 /** Chamado quando o plugin é descarregado. */
 export const disposeChat = () => {
   newCapture(); // acorda esperas da sessão velha
   void cancelMeasure().catch(() => {}); // e para a medição no backend, sem envio depois
   held = null;
-  clearInterval(launchWatcher);
+  stopMeasureTimer();
   if (poller) clearInterval(poller);
   poller = undefined;
   removeEventListener("gemi_audio_level", onLimit);
@@ -413,7 +410,7 @@ export const restartSession = async () => {
   const appid = runningAppId();
   clearSession(appid);
   await unpinShots(appid).catch(() => {});
-  if (state.waitShot) update({ waitShot: { a: state.waitShot.a, chat: state.waitShot.chat, mango: state.waitShot.mango }, shots: [] });
+  if (state.waitShot) update({ waitShot: { a: state.waitShot.a, chat: state.waitShot.chat, measure: state.waitShot.measure }, shots: [] });
 };
 
 /** Fotos guardadas prontas para reenviar (foto grande do disco); null se alguma sumiu. */
@@ -499,8 +496,9 @@ export const improveGraphics = async () => {
   const text = await captureLog(token, appid, 60, a.fps, () => {});
   update({ capture: "" });
   if (text === null) return;
-  if (!text) { notify("capFail"); return; }
-  const measured: Measure = { at: Date.now(), secs: 60, text, mako: await launchHasMako(appid) };
+  if (!text || text === NO_FPS) { notify(text === NO_FPS ? "capNoFps" : "capFail"); return; }
+  const measured: Measure = { at: Date.now(), secs: 60, text, final: measureIsFinal(text) };
+  notify("capDoneGs"); // fim da medição por aviso (reserva do timer na tela)
   saveMeasure(appid, measured);
   const v = verdictMeasure(measured, a.fps, a);
   if (v.kind === "unknown") { notify("fgTotalHint"); return; } // sem total final, não julga pela base limitada
@@ -518,7 +516,7 @@ export const improveGraphics = async () => {
   }
 };
 
-/** Gargalo: mede com o MangoHud, reenvia a foto guardada e a IA só informa o que alterar. */
+/** Gargalo: mede pelo gamescope, reenvia a foto guardada e a IA só informa o que alterar. */
 export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adjustedOnly = true) => {
   if (state.pending || state.shooting || state.recording || state.capture) return;
   const appid = runningAppId();
@@ -539,8 +537,9 @@ export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adj
   const text = await captureLog(token, appid, secs, a.fps, () => {});
   update({ capture: "" });
   if (text === null) return; // cancelada: nada é enviado
-  if (!text) { notify("capFail"); return; }
-  const measured: Measure = { at: Date.now(), secs, text, mako: await launchHasMako(appid) };
+  if (!text || text === NO_FPS) { notify(text === NO_FPS ? "capNoFps" : "capFail"); return; }
+  const measured: Measure = { at: Date.now(), secs, text, final: measureIsFinal(text) };
+  notify("capDoneGs"); // fim da medição por aviso (reserva do timer na tela)
   saveMeasure(appid, measured);
   const before = session?.perf[session.perf.length - 1]?.measure ?? null;
   if (session?.perf.length && adjustedOnly) { // verificação: o plugin decide o final, sem IA
@@ -567,9 +566,8 @@ export const queueSettings = (a: Answers) => {
   const session = viewing() ? null : loadSession(runningAppId());
   const mismatch = sessionMismatch(session, a);
   const verify = (!!session?.config.length || session?.phase === "quality") && !mismatch; // 2ª vez: pergunta se ajustou só o pedido
-  update({ waitShot: { a, chat: chatKey(), verify, mismatch }, quick: false });
-  if (viewing() || !runningAppId()) return;
-  void mangoActive().then((mango) => { if (mango && state.waitShot?.a === a) update({ waitShot: { ...state.waitShot, mango } }); }).catch(() => {});
+  // com jogo aberto a medição pelo gamescope está sempre pronta: sem preparo nem reinício
+  update({ waitShot: { a, chat: chatKey(), verify, mismatch, measure: !viewing() && !!runningAppId() }, quick: false });
 };
 
 export const cancelSettings = async () => {
@@ -600,7 +598,7 @@ export const cancelCapture = () => {
   giveBack();
 };
 
-/** MangoHud ativo: avisa, espera 2 min, captura o log e só então envia à IA. */
+/** Jogo aberto: avisa, espera 2 min, mede pelo gamescope e só então envia à IA. */
 const captureThenAsk = async (wait: Wait, shotsIn: Shot[] = state.shots, adjustedOnly = false) => {
   if (held) return; // já há uma captura em andamento: segundo toque não duplica o envio
   const mine = newCapture();
@@ -612,10 +610,13 @@ const captureThenAsk = async (wait: Wait, shotsIn: Shot[] = state.shots, adjuste
   notify("capWarn", undefined, { time: fmtTime(secs) });
   const text = await captureLog(mine, appid, secs, wait.a.fps, () => { update({ capture: "measure" }); notify("capStart", undefined, { time: fmtTime(secs) }); });
   if (text === null) { if (held?.token === mine) giveBack(); return; }
-  if (text) saveMeasure(appid, { at: Date.now(), secs, text, mako: await launchHasMako(appid) });
+  if (text && text !== NO_FPS) {
+    saveMeasure(appid, { at: Date.now(), secs, text, final: measureIsFinal(text) });
+    notify("capDoneGs"); // fim da medição por aviso (reserva do timer na tela)
+  }
   while (held?.token === mine && (state.pending || state.shooting || state.recording)) await sleep(1000, mine); // não atropela outra mensagem
   if (held?.token !== mine) return; // cancelada ou substituída: nada é enviado
-  if (!text || chatKey() !== wait.chat) { giveBack(); notify("capFail"); return; }
+  if (!text || text === NO_FPS || chatKey() !== wait.chat) { giveBack(); notify(text === NO_FPS ? "capNoFps" : "capFail"); return; }
   const shots = held.shots;
   held = null; // reivindica o envio antes de mandar: cancelar depois daqui não devolve nem duplica
   update({ capture: "", shots });
@@ -656,9 +657,8 @@ export const verifySettings = async (choice: "only" | "other" | "restart") => {
     notify("sessGone");
     return;
   }
-  const mango = !viewing() && !!runningAppId() && await mangoActive().catch(() => false);
   if (state.waitShot !== wait || state.capture) return;
-  if (mango) { await captureThenAsk(wait, shots, true); return; }
+  if (!viewing() && runningAppId()) { await captureThenAsk(wait, shots, true); return; }
   const prev = session.config.slice(-1)[0]?.measure ?? null;
   if (!(await askSettings(wait.a, true, { shots, adjustedOnly: true, beforeMeasure: prev }))) update({ waitShot: wait });
 };
@@ -666,10 +666,9 @@ export const verifySettings = async (choice: "only" | "other" | "restart") => {
 export const confirmSettings = async (withShot: boolean) => {
   const wait = state.waitShot;
   if (!wait || wait.verify || state.pending || state.shooting || state.recording || state.capture) return;
-  const mango = !viewing() && !!runningAppId() && await mangoActive().catch(() => false);
   if (state.waitShot !== wait || state.capture) return; // segundo toque
-  if (mango) {
-    if (!withShot || !state.shots.length) { update({ waitShot: { ...wait, mango: true } }); return; } // com captura, o print é necessário
+  if (!viewing() && runningAppId()) {
+    if (!withShot || !state.shots.length) { update({ waitShot: { ...wait, measure: true } }); return; } // com medição, o print é necessário
     await captureThenAsk(wait);
     return;
   }

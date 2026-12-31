@@ -1,6 +1,6 @@
-# Decky-Sage 0.4.38
+# Decky-Sage 0.4.39
 
-- Qualidade visual: média na meta com 1% low a partir de 70% do alvo conclui como tolerância (ex.: 60 FPS com 1% low 42 em meta de 60). Equilibrado, Desempenho e bateria mantêm o critério atual.
-- A sessão lista os ajustes já aplicados como valores atuais, acima da foto guardada, que ainda mostra os valores antigos. A IA não deve repetir ajuste já feito; só degrau novo, com ganho relevante.
-- Conferência antes de mostrar: bloco repetido do ajuste já aplicado é cortado. Se a resposta só trouxer repetição, a sessão conclui sem ajuste novo, sem salvar rodada repetida.
-- Quando a média já está na meta e o 1% low está abaixo da tolerância, a conta pronta para a IA aponta estabilidade/queda como problema, não a média.
+- Medição nova, fonte única: o FPS final vem dos quadros do gamescope, o mesmo número que a Steam mostra, já com mod e geração de quadros externa. MangoHud saiu do fluxo: sem log, sem preparar o jogo, sem reiniciar para medir. Média, 1% low e stutter saem das amostras; temperaturas, uso, VRAM, RAM e bateria seguem da leitura do aparelho.
+- Botão Avaliar removido da página do jogo, com o ajuste de posição. A medição começa pelo formulário, com o jogo aberto. Preparo antigo nas opções de inicialização é limpo uma vez, preservando suas edições.
+- Timer da medição na tela, pequeno no canto, sem roubar o controle e escondido com o menu aberto. Aviso de início e fim continua como reserva.
+- Se o gamescope não der FPS, o plugin avisa o motivo e pede o FPS total visto no formulário, sem inventar número.

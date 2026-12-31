@@ -11,9 +11,9 @@ const stubs = {
   "@decky/ui": { Router: { get MainRunningApp() { return running ? { appid: running } : null; } } },
   "./api": {
     cancelMeasure: async () => { cancelled++; },
-    mangoActive: async () => true,
-    measure: async () => "FPS (MangoHud log): avg 60, 1% low 50",
+    measure: async () => "FPS (gamescope final displayed frames): avg 60, 1% low 50",
   },
+  "./measureTimer": { startMeasureTimer: () => {}, stopMeasureTimer: () => {} },
 };
 const source = fs.readFileSync(path.join(__dirname, "..", "src", "capture.ts"), "utf8");
 const mod = { exports: {} };
@@ -43,4 +43,18 @@ test("sleep com token acorda ao cancelar", async () => {
   newCapture();
   await pending;
   assert.ok(Date.now() - started < 5000);
+});
+
+test("sem FPS do gamescope devolve NO_FPS, não texto de medição", async () => {
+  running = "123";
+  stubs["./api"].measure = async () => "Measured over 20 s\nFPS: not measured\nGamescope frame source unavailable: no socket";
+  const token = newCapture();
+  const pending = captureLog(token, "123", 20, 60, () => {});
+  skipWarmup();
+  assert.strictEqual(await pending, mod.exports.NO_FPS);
+  stubs["./api"].measure = async (secs, fps, appid) => `FPS (gamescope final displayed frames): avg 56, 1% low 40 appid=${appid}`;
+  const token2 = newCapture();
+  const pending2 = captureLog(token2, "123", 20, 60, () => {});
+  skipWarmup();
+  assert.match(await pending2, /gamescope.*appid=123/); // appid vai ao backend para pedir os quadros
 });

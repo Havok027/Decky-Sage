@@ -38,7 +38,7 @@ test("formato em blocos Ajustar/De → Para/Por quê e metadados das capturas", 
   assert.match(out, /"Ajustar: <parameter>"\n"De: <before> → Para: <after>"\n"Por quê: <reason/);
   assert.doesNotMatch(out, /parameter \| before/);
   const meta = shotMeta(4, { at: 0, secs: 300, text: "FPS (MangoHud log): avg 71, 1% low 50, 0.1% low 40\n- Dominant bottleneck: GPU (avg load 99%)" });
-  assert.match(meta, /Screenshot 1 of 4: settings screen with MangoHud overlay; measured FPS avg 71/);
+  assert.match(meta, /Screenshot 1 of 4: settings screen; measured FPS avg 71/);
   assert.match(meta, /Screenshot 4 of 4/);
   assert.match(meta, /dominant bottleneck: GPU/);
   assert.strictEqual(shotMeta(0, null), "");
@@ -130,7 +130,7 @@ test("FG externo: conta pronta, nunca FG nativo, veredito pelo total final", () 
   const acc = fgAccount(ext, m);
   assert.match(acc, /EXTERNAL/);
   assert.match(acc, /NEVER suggest enabling the game's own frame generation/);
-  assert.match(acc, /base in log 22 fps, final total reported by the user 56 fps, target 60 fps/);
+  assert.match(acc, /base measured 22 fps, final total reported by the user 56 fps, target 60 fps/);
   assert.match(acc, /never judge a minimum base/);
   const req = settingsRequest("Miles Morales", "Legion Go S", ext, true, m, l);
   assert.match(req, /Never promise the target FPS unless the plugin-computed account/);
@@ -192,7 +192,7 @@ test("via MAKO o log já é o FPS final: julga direto, sem dobrar nem exigir tot
   // conta para a IA: final no log, base desconhecida, nunca FG nativo
   const acc = fgAccount(ext, mk(56, 50));
   assert.match(acc, /FINAL displayed frames/);
-  assert.match(acc, /final FPS in log 56 fps, target 60 fps/);
+  assert.match(acc, /final FPS measured 56 fps, target 60 fps/);
   assert.match(acc, /never double it/);
   assert.match(acc, /NEVER suggest enabling the game's own frame generation/);
   // FG Não/Nativo via MAKO: log final exibido, sem dobrar
@@ -208,15 +208,6 @@ test("via MAKO o log já é o FPS final: julga direto, sem dobrar nem exigir tot
   assert.strictEqual(verdictMeasure(old, 60, ext).kind, "unknown");
 });
 
-test("campo FPS total some no modo MAKO nos dois formulários", () => {
-  for (const f of ["Questionnaire.tsx", "Performance.tsx"]) {
-    const src = fs.readFileSync(path.join(__dirname, "..", "src", f), "utf8");
-    assert.match(src, /launchHasMako\(appid\)/, f);
-    assert.match(src, /a\.fg === "external" && !mako/, f);
-  }
-  const chat = fs.readFileSync(path.join(__dirname, "..", "src", "useChat.ts"), "utf8");
-  assert.strictEqual(chat.split("mako: await launchHasMako(appid)").length - 1, 3); // marca na captura, nos 3 fluxos
-});
 
 test("60/42 conclui só em Qualidade visual; repetido cortado, degrau novo mantido", () => {
   const { verdictMeasure, appliedChanges, cleanOptReply, hasAdjustBlock, sessionContext, settingsRequest } = mod.exports;
@@ -263,4 +254,19 @@ test("60/42 conclui só em Qualidade visual; repetido cortado, degrau novo manti
   const req = settingsRequest("Jogo", "Legion Go", { ...a, prio: "bal" }, true, m(60, 42), l);
   assert.match(req, /problem is stability\/drops, NOT the average/);
   assert.match(req, /do NOT claim the target was met with stability/);
+});
+
+test("gamescope sem log (mod dxgi): FPS final julga direto, sem total nem dobrar", () => {
+  const { fgAccount, verdictMeasure, measureIsFinal } = mod.exports;
+  const text = "FPS (gamescope final displayed frames): avg 60, 1% low 42, 0.1% low 30\nCPU temp C: avg 80.0\nGPU temp C: avg 75.0\n- Dominant bottleneck: none found";
+  assert.strictEqual(measureIsFinal(text), true);
+  assert.strictEqual(measureIsFinal("FPS (MangoHud log): avg 60"), false);
+  const m = { at: 1, secs: 60, text, final: true };
+  const ext = { ...a, fg: "external", fgTotal: 0 }; // sem total informado: o final já vem medido
+  assert.strictEqual(verdictMeasure(m, 60, ext).kind, "tolerance"); // qual 60/42, como via MAKO
+  const acc = fgAccount(ext, m);
+  assert.match(acc, /FINAL displayed frames/);
+  assert.match(acc, /final FPS measured 60 fps/);
+  assert.match(acc, /NEVER suggest enabling the game's own frame generation/);
+  assert.doesNotMatch(acc, /base in log/);
 });

@@ -1,8 +1,7 @@
 import { Focusable, ModalRoot, showModal, TextField } from "@decky/ui";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { t } from "./i18n";
 import { loadMeasure, loadSession } from "./optimizeData";
-import { launchHasMako } from "./launch";
 import { TIME_KEY } from "./capture";
 import { type Answers, DEFAULT_ANSWERS, fgSource, type FgSource } from "./types";
 import { GButton, MsgThumb, Skin } from "./ui";
@@ -49,8 +48,6 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
   const appid = runningAppId();
   const [a, setA] = useState<Answers>(() => loadAnswers(appid));
   const [secs, setSecs] = useState(savedSecs);
-  const [mako, setMako] = useState(false); // via MAKO o log já é o FPS final: sem campo de total
-  useEffect(() => { void launchHasMako(appid).then(setMako).catch(() => {}); }, []);
   const { pending, shots } = useChat();
   const attached = shots.filter((x) => x.photo);
   const thumbs = attached.length ? attached.map((x) => x.thumb) : loadSession(appid)?.thumbs ?? [];
@@ -66,7 +63,7 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
           options={[[30, "30"], [40, "40"], [60, "60"], [120, "120"]]} />
         <Row label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })} cols="g3"
           options={[["none", t("fgNone")], ["native", t("fgNative")], ["external", t("fgExternal")]] as Array<[FgSource, string]>} />
-        {a.fg === "external" && !mako && <>
+        {a.fg === "external" && <>
           <TextField label={t("rFgTotal")} value={a.fgTotal ? String(a.fgTotal) : ""}
             onChange={(e) => setA({ ...a, fgTotal: Math.max(0, Math.min(999, Number(e.target.value.replace(/\D/g, "")) || 0)) })} />
           <div className="px-hint">{t("fgTotalHint")}</div>

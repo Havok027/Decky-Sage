@@ -86,7 +86,7 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
                 <>
                   {t("sessSaved", { date: sessionDate })}
                   <br />{t("sessAsk")}
-                  {waitShot!.mango && <><br />{t("capHint")}</>}
+                  {waitShot!.measure && <><br />{t("capHint")}</>}
                   <GButton wide on disabled={shooting} onClick={() => void verifySettings("only")}>{t("sessOnly")}</GButton>
                   <GButton wide disabled={shooting} onClick={() => void verifySettings("other")}>{t("sessOther")}</GButton>
                   <GButton wide disabled={shooting} onClick={() => void verifySettings("restart")}>{t("sessRestart")}</GButton>
@@ -95,10 +95,10 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
                 <>
                   {waitShot!.mismatch ? t("sessRestartNeeded") : t("waitShot")}
                   <br />{t("onlyChanges")}
-                  {waitShot!.mango && <><br />{t("capHint")}</>}
+                  {waitShot!.measure && <><br />{t("capHint")}</>}
                   <GButton wide disabled={shooting || shots.length >= MAX_SHOTS} onClick={() => void toggleShot()}>📷 {t("print")} ({shots.length}/{MAX_SHOTS})</GButton>
                   <GButton wide on disabled={shooting || !shots.length} onClick={() => void confirmSettings(true)}>{t("send")}</GButton>
-                  {!waitShot!.mango && !waitShot!.mismatch && <GButton wide disabled={shooting} onClick={() => void confirmSettings(false)}>{t("noShot")}</GButton>}
+                  {!waitShot!.measure && !waitShot!.mismatch && <GButton wide disabled={shooting} onClick={() => void confirmSettings(false)}>{t("noShot")}</GButton>}
                 </>
               )}
               <GButton wide onClick={() => void cancelSettings()}>{t("cancelMsg")}</GButton>

@@ -163,33 +163,17 @@ class Plugin:
     async def get_device(self) -> str:
         return await asyncio.to_thread(self._device.name) if self._device else ""
 
-    def _drop_timer_handle(self) -> None:
-        handle = getattr(self, "_timer_handle", None)
-        if handle is not None:
-            handle.cancel()
-            self._timer_handle = None
 
-    async def measure(self, seconds: int, target: int = 0) -> str:
+    async def measure(self, seconds: int, target: int = 0, appid: str = "") -> str:
         """Mede o jogo aberto sem chamar a IA. Vazio se cancelado ou sem medidor."""
         if not self._metrics:
             return ""
-        self._drop_timer_handle()  # o "OK" da medição anterior não apaga o cronômetro desta
         self._measure_gen = mine = getattr(self, "_measure_gen", 0) + 1
-        self._metrics.set_timer("")  # o cronômetro só aparece quando a captura começa
-        block = await self._metrics.sample(max(1, min(int(seconds), 600)), lambda: mine != self._measure_gen, int(target or 0), timer=True)
-        if block and mine == self._measure_gen:  # o "OK" some depois de alguns segundos, se ninguém mediu de novo
-            def clear_ok(gen: int = mine) -> None:
-                if gen == getattr(self, "_measure_gen", 0) and self._metrics:
-                    self._metrics.set_timer("")
-                self._timer_handle = None
-            self._timer_handle = asyncio.get_running_loop().call_later(10, clear_ok)
+        block = await self._metrics.sample(max(1, min(int(seconds), 600)), lambda: mine != self._measure_gen, int(target or 0), appid=str(appid or ""))
         return block or ""
 
     async def cancel_measure(self) -> None:
-        self._measure_gen = getattr(self, "_measure_gen", 0) + 1
-        self._drop_timer_handle()
-        if self._metrics:
-            self._metrics.set_timer("")  # some na hora; a medição cancelada não limpa de novo por cima de outra
+        self._measure_gen = getattr(self, "_measure_gen", 0) + 1  # a medição em curso vê e para o filho
 
     async def take_shot(self) -> bool:
         return await self._shot.take() if self._shot else False
@@ -373,15 +357,8 @@ class Plugin:
         return (f"[Device: {info or 'unknown handheld PC'}{f'; power: {power}' if power else ''}. Use only this device's real specs "
                 "(screen, TDP range, battery); do not assume it is a Steam Deck. The TDP a device allows can be higher when plugged in.]")
 
-    async def mango_status(self) -> Dict[str, Any]:
-        return await asyncio.to_thread(self._metrics.mango_status) if self._metrics else {"found": False, "cmd": ""}
 
-    async def mango_active(self) -> bool:
-        return await asyncio.to_thread(self._metrics.active) if self._metrics else False
 
-    async def mango_clean(self) -> None:
-        if self._metrics:
-            await asyncio.to_thread(self._metrics.clear_logs)
 
     async def get_state(self, chat: str = "") -> Dict[str, Any]:
         cfg = self._load(self._cfg(), {})
@@ -808,7 +785,7 @@ class Plugin:
         decky.logger.info("Decky-Sage iniciado")
 
     async def _unload(self):
-        await self.cancel_measure()  # para a medição e limpa o cronômetro do MangoHud
+        await self.cancel_measure()  # para a medição e mata o filho do gamescope
         await self.cancel_audio()
         await self.discard_shot()
         decky.logger.info("Decky-Sage encerrado")
