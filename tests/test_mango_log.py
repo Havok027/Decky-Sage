@@ -43,6 +43,12 @@ class MangoLogTest(unittest.TestCase):
         self.assertIn("output_folder=" + m.folder(), body)
         self.assertIn("font_size=32", body)  # cronômetro legível durante a medição
         self.assertIn("custom_text=Sage", body)
+        # env (caminho MAKO) usa a MESMA config do wrapper, com cronômetro
+        self.assertTrue(st["env"].startswith('MANGOHUD_CONFIG="output_folder='))
+        for opt in ("autostart_log=1", "legacy_layout=0", "font_size=32", "gpu_stats", "cpu_temp",
+                    "ram", "fps", "frametime", "custom_text=Sage", "exec=cat "):
+            self.assertIn(opt, st["env"])
+            self.assertIn(opt, body)
 
     def test_long_window_stats(self):
         m = Metrics()

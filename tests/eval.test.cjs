@@ -8,7 +8,8 @@ const read = (name) => fs.readFileSync(path.join(__dirname, "..", "src", name), 
 test("botão Avaliar alterna ON/OFF sem modal de tempo e remove a variável ao desligar", () => {
   const src = read("otimizar.tsx");
   assert.match(src, /evalButton.*ON.*OFF/s, "rótulo mostra o estado atual");
-  assert.match(src, /useState\(\(\) => hasBackup\(appid\)\)/, "estado inicial é o preparo real");
+  assert.match(src, /evalState\(appid\)/, "estado relido do comando real");
+  assert.match(src, /sage-opt-\$\{appid\}/, "chave por jogo, sem reaproveitar estado");
   assert.match(src, /restoreLaunchOptions\(appid\)/, "desligar restaura as opções (remove a variável)");
   assert.match(src, /enableMango\(appid/, "ligar configura o MangoHud");
   assert.match(src, /evalOn/);
@@ -47,7 +48,7 @@ test("Melhores configurações tem tempos salvos e fotos 1x2; Analisar desempenh
 
 test("textos Avaliar nos três idiomas", () => {
   const i18n = read("i18n.ts");
-  for (const key of ["evalButton", "evalOn", "evalOff"]) {
+  for (const key of ["evalButton", "evalOn", "evalOff", "fgNone", "fgNative", "fgExternal", "rFgTotal", "evalMako"]) {
     assert.strictEqual(i18n.split(`${key}:`).length - 1, 3, key);
   }
   assert.doesNotMatch(i18n, /optColor:/);

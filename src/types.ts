@@ -5,6 +5,11 @@ export interface ProviderInfo { tab: string; key_url: string; desc: Record<strin
 export interface ModelInfo { id: string; group: string }
 export interface Msg { role: "user" | "model" | "system"; sys?: { from: string; to: string; provider?: string; nosearch?: boolean }; text: string; sources?: Source[]; via?: string; clip?: number; thumb?: string; thumbs?: string[] }
 
-/** Respostas do questionário de configurações. */
-export interface Answers { res: "720p" | "800p" | "1200p"; fps: 30 | 40 | 60 | 120; fg: boolean; fsr: boolean; up: "none" | "fsr" | "fsr4"; prio: "bat" | "bal" | "perf" | "qual" }
-export const DEFAULT_ANSWERS: Answers = { res: "1200p", fps: 60, fg: false, fsr: false, up: "none", prio: "bal" };
+/** Fonte da geração de quadros: nenhuma, nativa do jogo ou externa (Lossless/MAKO/OptiScaler). */
+export type FgSource = "none" | "native" | "external";
+/** Migração do sim/não antigo: sim vira nativo do jogo, não vira nenhuma. */
+export const fgSource = (v: unknown): FgSource => v === "external" || v === "native" ? v : v === true ? "native" : "none";
+
+/** Respostas do questionário de configurações. fgTotal = FPS total que o usuário vê (opcional, 0 = não informado). */
+export interface Answers { res: "720p" | "800p" | "1200p"; fps: 30 | 40 | 60 | 120; fg: FgSource; fgTotal?: number; fsr: boolean; up: "none" | "fsr" | "fsr4"; prio: "bat" | "bal" | "perf" | "qual" }
+export const DEFAULT_ANSWERS: Answers = { res: "1200p", fps: 60, fg: "none", fgTotal: 0, fsr: false, up: "none", prio: "bal" };

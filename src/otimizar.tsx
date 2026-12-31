@@ -5,7 +5,7 @@ import { mangoStatus } from "./api";
 import { shiftFor } from "./optimizeData";
 import { newCapture, runningId } from "./capture";
 import { t } from "./i18n";
-import { enableMango, hasBackup, restoreLaunchOptions } from "./launch";
+import { enableMango, evalState, hasBackup, launchHasMako, restoreLaunchOptions } from "./launch";
 
 /** Botão "Avaliar: ON/OFF" na página do jogo: liga/desliga o preparo do MangoHud (nada é enviado à IA). */
 const ROUTE = "/library/app/:appid";
@@ -27,7 +27,7 @@ const toggleEval = async (appid: string, on: boolean): Promise<boolean | null> =
   toggling = true;
   try {
     if (on) {
-      if (hasBackup(appid) && !(await restoreLaunchOptions(appid))) { toast(t("cfgFail")); return null; }
+      if (!(await restoreLaunchOptions(appid))) { toast(t("cfgFail")); return null; }
       if (get(PENDING) === appid) set(PENDING, "");
       toast(t("evalOff"));
       return false;
@@ -35,7 +35,7 @@ const toggleEval = async (appid: string, on: boolean): Promise<boolean | null> =
     const status = await mangoStatus();
     if ((await enableMango(appid, status.env ?? "", status.script)) !== "ok") { toast(t("cfgFail")); return null; }
     set(PENDING, appid);
-    toast(t("evalOn"));
+    toast(t(await launchHasMako(appid) ? "evalMako" : "evalOn"));
     return true;
   } finally { toggling = false; }
 };
@@ -88,7 +88,15 @@ function GameButton({ appid }: { appid: string }) {
   const corner = buttonCorner();
   const bottom = corner.startsWith("b");
   const { ref, offset } = useClearCorner(bottom, `${appid}-${corner}`);
-  const [on, setOn] = useState(() => hasBackup(appid)); // estado real: preparo existente = ON
+  const [on, setOn] = useState(() => hasBackup(appid)); // chute inicial; o comando real manda
+  useEffect(() => { // relê o comando real ao abrir, trocar de jogo e voltar à página
+    let alive = true;
+    const refresh = () => { void evalState(appid).then((v) => { if (alive && v !== null) setOn(v); }); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { alive = false; window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
+  }, [appid]);
   if (!buttonOn()) return null;
   // a cor significa estado: ON verde realçado, OFF cinza apagado
   const color = on ? "#15803d" : "#2a2d34";
@@ -135,7 +143,7 @@ export const initOptimize = () => {
         },
       ], (_: any[], ret: any) => {
         const box: any = findInReactTree(ret, (x: any) => Array.isArray(x?.props?.children) && x?.props?.className?.includes(appDetailsClasses.InnerContainer));
-        if (box && appid && !box.props.children.some((c: any) => c?.key === "sage-opt")) box.props.children.splice(1, 0, <GameButton key="sage-opt" appid={appid} />);
+        if (box && appid && !box.props.children.some((c: any) => c?.key === `sage-opt-${appid}`)) box.props.children.splice(1, 0, <GameButton key={`sage-opt-${appid}`} appid={appid} />);
         return ret;
       }, "DeckySageOptimize");
       afterPatch(route, "renderFunc", handler);

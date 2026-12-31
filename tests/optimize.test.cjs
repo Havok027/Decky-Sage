@@ -9,7 +9,7 @@ const mod = { exports: {} };
 new Function("module", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(mod, mod.exports);
 const { settingsRequest, shotMeta } = mod.exports;
 const l = { changes: "Só mudanças", full: "Lista completa", none: "Nada", spare: "Se sobrar FPS", short: "Se faltar FPS", log: "Log", noLog: "Sem log", reading: "Leitura", adjust: "Ajustar", from: "De", to: "Para", why: "Por quê" };
-const a = { res: "800p", fps: 60, fg: false, fsr: false, up: "none", prio: "qual" };
+const a = { res: "800p", fps: 60, fg: "none", fsr: false, up: "none", prio: "qual" };
 
 test("pedido leva a prioridade, o formato e a medição quando existe", () => {
   const without = settingsRequest("Valheim", "Legion Go", a, false, null, l);
@@ -119,6 +119,56 @@ test("notificação da resposta dispara antes do return (regressão: toast inalc
   const src = fs.readFileSync(path.join(__dirname, "..", "src", "useChat.ts"), "utf8");
   const notice = src.indexOf("if (r.notice) notify(r.notice);");
   const toast = src.indexOf("if (!anyPanelVisible())");
-  const ret = src.indexOf("return r.text");
+  const ret = src.indexOf("return replyText");
   assert.ok(notice > 0 && toast > notice && ret > toast, "toast precisa vir antes do return da resposta");
+});
+
+test("FG externo: conta pronta, nunca FG nativo, veredito pelo total final", () => {
+  const { fgAccount, verdictMeasure, settingsRequest, cleanOptReply, sessionMismatch } = mod.exports;
+  const m = { at: 1, secs: 60, text: "FPS (MangoHud log): avg 22, 1% low 17, 0.1% low 12\nCPU temp C: avg 82.0\nGPU temp C: avg 80.0\n- Dominant bottleneck: none found" };
+  const ext = { ...a, fg: "external", fgTotal: 56 };
+  const acc = fgAccount(ext, m);
+  assert.match(acc, /EXTERNAL/);
+  assert.match(acc, /NEVER suggest enabling the game's own frame generation/);
+  assert.match(acc, /base in log 22 fps, final total reported by the user 56 fps, target 60 fps/);
+  assert.match(acc, /never judge a minimum base/);
+  const req = settingsRequest("Miles Morales", "Legion Go S", ext, true, m, l);
+  assert.match(req, /Never promise the target FPS unless the plugin-computed account/);
+  assert.match(req, /highest visual impact/); // prioridade qualidade visual nas dicas
+  assert.match(req, /At most ONE tip/);
+  // veredito: 56/60 com low estimado 43 -> tolerância (média >=57? 56 <57) = below; sem total = unknown
+  assert.strictEqual(verdictMeasure(m, 60, ext).kind, "below");
+  assert.strictEqual(verdictMeasure(m, 60, ext).avg, 56);
+  assert.strictEqual(verdictMeasure(m, 60, { ...ext, fgTotal: 0 }).kind, "unknown");
+  assert.strictEqual(verdictMeasure(m, 60, { ...ext, fgTotal: 62 }).kind, "tolerance");
+  // base 23 sem FG: não sugerir FG (abaixo de 30) nem prometer 60 dobrando
+  const low = fgAccount(a, { ...m, text: m.text.replace("avg 22", "avg 23") });
+  assert.match(low, /do NOT suggest enabling frame generation/);
+  // trocar fonte do FG força reiniciar captura
+  assert.strictEqual(sessionMismatch({ answers: a }, ext), true);
+  // limpeza: bloco de ligar FG nativo cortado, ajuste fora do bloco cortado, 1 dica de cada
+  const dirty = ["Só mudanças", "Log: FPS 22", "", "FPS: 60", "TDP: 30W", "",
+    "Ajustar: GERAÇÃO DE QUADROS", "De: DESL. → Para: LIG.", "Por quê: dobrar", "",
+    "Ajustar: Sombras", "De: Alta → Para: Média", "Por quê: GPU", "",
+    "Reduzir QUALIDADE DAS SOMBRAS para BAIXA",
+    "Se sobrar FPS: subir texturas; subir reflexos",
+    "Se sobrar FPS: outra dica",
+    "Se faltar FPS: baixar sombras um degrau",
+    "Proton: GE-Proton"].join("\n");
+  const clean = cleanOptReply(dirty, l, "external");
+  assert.doesNotMatch(clean, /GERAÇÃO DE QUADROS/);
+  assert.match(clean, /Ajustar: Sombras/);
+  assert.doesNotMatch(clean, /Reduzir QUALIDADE/);
+  assert.strictEqual(clean.split("Se sobrar FPS").length - 1, 1);
+  assert.match(clean, /Se sobrar FPS: subir texturas$/m);
+  assert.match(clean, /Se faltar FPS: baixar sombras/);
+  assert.match(clean, /Proton: GE-Proton/);
+});
+
+test("migração do fg antigo na sessão guardada", () => {
+  const { loadSession, saveSession } = mod.exports;
+  saveSession("300", { at: 1, answers: { ...a, fg: true }, thumbs: ["data:x"], config: [], perf: [] });
+  assert.strictEqual(loadSession("300").answers.fg, "native");
+  saveSession("301", { at: 1, answers: { ...a, fg: false }, thumbs: ["data:x"], config: [], perf: [] });
+  assert.strictEqual(loadSession("301").answers.fg, "none");
 });

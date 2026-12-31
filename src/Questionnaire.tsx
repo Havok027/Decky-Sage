@@ -1,9 +1,9 @@
-import { Focusable, ModalRoot, showModal } from "@decky/ui";
+import { Focusable, ModalRoot, showModal, TextField } from "@decky/ui";
 import { useState } from "react";
 import { t } from "./i18n";
 import { loadMeasure, loadSession } from "./optimizeData";
 import { TIME_KEY } from "./capture";
-import { type Answers, DEFAULT_ANSWERS } from "./types";
+import { type Answers, DEFAULT_ANSWERS, fgSource, type FgSource } from "./types";
 import { GButton, MsgThumb, Skin } from "./ui";
 import { deviceName, queueSettings, runningAppId, runningGame, useChat } from "./useChat";
 
@@ -17,7 +17,7 @@ const byGame = (): Record<string, Answers> => {
 /** Respostas salvas para ESTE jogo; null se o usuário nunca configurou (não se presume FSR, framegen etc.). */
 export const savedAnswers = (appid: string): Answers | null => {
   const found = byGame()[appid];
-  return found ? { ...DEFAULT_ANSWERS, ...found, up: found.up ?? (found.fsr ? "fsr4" : "none") } : null;
+  return found ? { ...DEFAULT_ANSWERS, ...found, fg: fgSource((found as any).fg), up: found.up ?? (found.fsr ? "fsr4" : "none") } : null;
 };
 
 /** Respostas deste jogo ou, na primeira vez, o padrão. */
@@ -61,7 +61,13 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
           options={[["720p", "720p"], ["800p", "800p"], ["1200p", "1200p"]]} />
         <Row label={t("rFps")} value={a.fps} onPick={(fps) => setA({ ...a, fps })}
           options={[[30, "30"], [40, "40"], [60, "60"], [120, "120"]]} />
-        <Row label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })} options={yesNo} />
+        <Row label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })} cols="g3"
+          options={[["none", t("fgNone")], ["native", t("fgNative")], ["external", t("fgExternal")]] as Array<[FgSource, string]>} />
+        {a.fg === "external" && <>
+          <TextField label={t("rFgTotal")} value={a.fgTotal ? String(a.fgTotal) : ""}
+            onChange={(e) => setA({ ...a, fgTotal: Math.max(0, Math.min(999, Number(e.target.value.replace(/\D/g, "")) || 0)) })} />
+          <div className="px-hint">{t("fgTotalHint")}</div>
+        </>}
         <Row label={t("rFsr")} value={a.fsr} onPick={(fsr) => setA({ ...a, fsr, up: fsr ? "fsr4" : "none" })} options={yesNo} />
         <Row label={t("rPrio")} value={a.prio} onPick={(prio) => setA({ ...a, prio })}
           cols="g2" options={[["perf", t("p_perf")], ["bal", t("p_bal")], ["qual", t("p_qual")], ["bat", t("p_bat")]]} />

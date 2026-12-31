@@ -46,12 +46,93 @@ export const shotMeta = (count: number, m: Measure | null): string => {
     `Screenshot ${i + 1} of ${n}: settings screen with MangoHud overlay; ${summary}.`).join("\n") + "\n";
 };
 
+
+/** Conta pronta do FG para a IA não inventar: base do log, total informado/estimado e meta. */
+export const fgAccount = (a: Answers, m: Measure | null): string => {
+  const n = m ? parseMeasure(m.text) : null;
+  const base = n?.avg ?? 0;
+  if (a.fg === "external") {
+    const total = a.fgTotal && a.fgTotal > 0 ? a.fgTotal : 0;
+    return `Frame generation: EXTERNAL (Lossless Scaling/MAKO/OptiScaler, outside the game); the in-game frame generation is OFF on purpose and must stay off: NEVER suggest enabling the game's own frame generation. `
+      + (base ? `The MangoHud log measures only the base FPS before the external frame generation, and the external generator may hold/limit that base, so the base in the log is NOT the game's free capacity and NOT the final FPS: never judge a minimum base for frame generation from this log alone. Plugin-computed account: base in log ${base} fps, `
+        + (total ? `final total reported by the user ${total} fps, target ${a.fps} fps; judge the target by the final total, not by the base. `
+          : `final total unknown (estimated about ${base * 2} fps at 2x, estimate only), target ${a.fps} fps; do not declare the target met or missed from the base alone. `)
+        : `No base measurement yet; target ${a.fps} fps. `);
+  }
+  if (a.fg === "native") {
+    return `Frame generation: the game's own (native), already on. Plugin-computed account: target ${a.fps} fps needs about ${Math.round(a.fps / 2)} fps base at 2x`
+      + (base ? `; measured ${base} fps in the log, so doubling gives about ${base * 2} fps. ` : ". ")
+      + "Frame generation is only recommended with a real base of 30 fps or more; below that, warn instead of promising the target. ";
+  }
+  return `Frame generation: none. `
+    + (base && base < 30
+      ? `Measured base is ${base} fps, below the 30 fps minimum to recommend frame generation: do NOT suggest enabling frame generation; suggest lowering settings, resolution or upscaler quality, or a lower target. `
+      : base ? `Measured ${base} fps; frame generation may be suggested only as optional, since the base is at least 30 fps. ` : "");
+};
+
+/** Nunca prometer meta sem a conta fechar. */
+const promiseRule = "Never promise the target FPS unless the plugin-computed account above reaches it; if the account does not reach the target, say so plainly and suggest lowering the target, the render resolution or the upscaler quality instead of promising. ";
+
+/** Dicas opcionais Se sobrar/Se faltar conforme a prioridade: 1 cada, um degrau, nada exagerado. */
+export const tipRule = (a: Answers, l: Pick<Labels, "spare" | "short">): string => {
+  const by: Record<Answers["prio"], string> = {
+    qual: "if FPS is spare, suggest ONE graphics improvement with the highest visual impact; if FPS falls short, suggest the ONE reduction with the smallest visual loss",
+    perf: "if FPS is spare, keep the margin (at most one light tip, or none); if FPS falls short, suggest the ONE reduction with the biggest FPS gain",
+    bal: "if FPS is spare, suggest one balanced graphics improvement; if FPS falls short, suggest one balanced reduction",
+    bat: "if FPS is spare, suggest keeping the margin for battery (at most one light tip, or none); if FPS falls short, suggest the ONE reduction that saves the most power",
+  };
+  return `Optional tips, following the chosen priority: ${by[a.prio]}. At most ONE tip in "${l.spare}:" and ONE in "${l.short}:", one step only, nothing exaggerated; tips are optional, never count as required changes, never block concluding and never require a new measurement. If there is no spare/shortfall, write only that there is none. `;
+};
+
+/** Limpa a resposta da IA antes de mostrar/salvar: ajuste obrigatório só dentro do bloco
+ * Ajustar/De → Para/Por quê; dica só nas linhas Se sobrar/Se faltar (1 cada); com FG externo,
+ * qualquer sugestão de ligar o FG nativo é cortada. */
+export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"]): string => {
+  const fgOn = /(gera|frame\s*gen|fg\b)/i;
+  const turnOn = /(lig|ativ|habilit|enable|turn on|activ|encend)/i;
+  const out: string[] = [];
+  let spare = false, short = false, inTips = false;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    const isSpare = trimmed.startsWith(`${l.spare}:`);
+    const isShort = trimmed.startsWith(`${l.short}:`);
+    if (isSpare || isShort) {
+      if (isSpare ? spare : short) continue; // no máximo 1 dica de cada
+      if (isSpare) spare = true; else short = true;
+      inTips = true;
+      const [head, ...rest] = trimmed.split(":");
+      const tip = rest.join(":").split(";")[0].trim(); // uma dica só, sem lista
+      if (fg === "external" && fgOn.test(tip) && turnOn.test(tip)) { out.push(`${head}: —`); continue; }
+      out.push(tip ? `${head}: ${tip}` : trimmed);
+      continue;
+    }
+    if (trimmed.startsWith(`${l.adjust}:`)) {
+      const block = lines.slice(i, i + 3);
+      const joined = block.join(" ");
+      i += 2;
+      if (inTips) continue; // dica fora do formato de dica não vira ajuste obrigatório
+      if (fg === "external" && fgOn.test(joined) && turnOn.test(joined)) continue; // nunca ligar FG nativo com externo ativo
+      out.push(...block);
+      continue;
+    }
+    if (!trimmed) { out.push(line); continue; }
+    if (inTips && !/^(FPS|TDP|Proton)\s*:/i.test(trimmed)) continue; // depois das dicas, só FPS/TDP/Proton
+    // ajuste obrigatório fora do bloco: seta solta, bullet com imperativo ou "reduzir X para Y"
+    if (/→|->/.test(trimmed) && !trimmed.startsWith(`${l.from}:`)) continue;
+    if (/^[-•*]\s/.test(trimmed) && /(reduz|aument|baix|sub|lig|deslig|ativ|desativ|ajust|mud|troc|lower|raise|enable|disable|reduce|increase|baj|sube|activ)/i.test(trimmed)) continue;
+    if (/^(reduz|aument|baix|sub|lig|deslig|ativ|desativ|ajust|mud|troc|lower|raise|enable|disable|reduce|increase|baj|activ)/i.test(trimmed)) continue;
+    if (fg === "external" && fgOn.test(trimmed) && turnOn.test(trimmed)
+      && !trimmed.startsWith(l.changes) && !trimmed.startsWith(l.log)) continue;
+    out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+};
+
 export const settingsRequest = (game: string, dev: string, a: Answers, shot: boolean, m: Measure | null, l: Labels, session = ""): string => {
-  const base = a.fg ? Math.round(a.fps / 2) : a.fps;
   return `[Settings request. Game: ${game}. Device: ${dev}. Game render resolution: ${a.res}. Target FPS: ${a.fps}. `
-    + (a.fg
-      ? `Frame generation: YES, lock the game at ${base} fps base; if the base is below 30 fps, warn it is not recommended. `
-      : "Frame generation: no. ")
+    + fgAccount(a, m) + promiseRule
     + `FSR 4 mod: ${a.fsr ? "yes, enabled by the user" : "no"}. Priority: ${PRIORITY[a.prio]}. `
     + "Do NOT default everything to Low: use Low only for a heavy option when the priority or the target requires it. "
     + (session ? session : "Ignore settings recommended earlier in this chat. ")
@@ -66,7 +147,7 @@ export const settingsRequest = (game: string, dev: string, a: Answers, shot: boo
     + (shot
       ? `<one block per changed option, exactly as:\n${changeBlock(l, "before", "reason, short, tied to the measurement")}\nif none must change, write only "${l.none}">\n`
       : `<one block per option, exactly as:\n${changeBlock(l, "before, current value or unknown", "reason, short, tied to the measurement")}>\n`)
-    + `<blank line>\n"${l.spare}:" <OPTIONAL improvement only if there is real headroom above the target, otherwise write only that there is none; optional never counts as a required change>\n"${l.short}:" <one change only if FPS falls short, otherwise write only that there is none>\n`
+    + `<blank line>\n"${l.spare}:" <one optional tip>\n"${l.short}:" <one optional tip>\n` + tipRule(a, l)
     + "Add one 'Proton: ...' line only if something should change. This format overrides any other instruction about length or Proton.]";
 };
 
@@ -98,7 +179,9 @@ const allSessions = (): Record<string, OptSession> => {
 };
 export const loadSession = (appid: string): OptSession | null => {
   const s = appid ? allSessions()[appid] : null;
-  return s && Array.isArray(s.thumbs) && s.thumbs.length ? s : null;
+  if (!s || !Array.isArray(s.thumbs) || !s.thumbs.length) return null;
+  const fg = (s.answers as any)?.fg; // migração do sim/não antigo guardado na sessão
+  return { ...s, answers: { ...s.answers, fg: fg === "external" || fg === "native" ? fg : fg === true ? "native" : "none" } };
 };
 export const saveSession = (appid: string, s: OptSession) => {
   if (!appid) return;
@@ -113,9 +196,9 @@ export const clearSession = (appid: string) => {
   delete all[appid];
   try { localStorage.setItem(SESSION_KEY, JSON.stringify(all)); } catch { /* sem armazenamento */ }
 };
-/** Mudou resolução, FPS alvo ou prioridade: a foto e a comparação antigas não valem mais. */
+/** Mudou resolução, FPS alvo, prioridade ou fonte do FG: a foto e a comparação antigas não valem mais. */
 export const sessionMismatch = (s: OptSession | null, a: Answers): boolean =>
-  !!s && (s.answers.res !== a.res || s.answers.fps !== a.fps || s.answers.prio !== a.prio);
+  !!s && (s.answers.res !== a.res || s.answers.fps !== a.fps || s.answers.prio !== a.prio || s.answers.fg !== a.fg);
 
 export interface MeasureNums { avg: number; low1: number; low01: number; cpuTemp: number; gpuTemp: number; bottleneck: string }
 export const parseMeasure = (text: string): MeasureNums | null => {
@@ -166,19 +249,31 @@ export const sessionContext = (s: OptSession, origin: "config" | "perf", adjuste
  * melhorar gráfico); 95 C ou mais, ou throttling (FPS caindo por calor), pede redução. */
 export type VerdictKind = "met" | "tolerance" | "headroom" | "below" | "unknown";
 export interface Verdict { kind: VerdictKind; avg: number; low1: number; headroom: number; hot: boolean; heatWarn: boolean; temp: number; bottleneck: string }
-export const verdictMeasure = (m: Measure | null, target: number): Verdict => {
+export const verdictMeasure = (m: Measure | null, target: number, a?: Answers): Verdict => {
   const n = m ? parseMeasure(m.text) : null;
   if (!n || !target) return { kind: "unknown", avg: 0, low1: 0, headroom: 0, hot: false, heatWarn: false, temp: 0, bottleneck: "" };
   const temp = Math.max(n.cpuTemp, n.gpuTemp);
   const hot = temp >= 95 || /thermal.*(throttling|95)/i.test(n.bottleneck);
   const heatWarn = !hot && temp >= 90;
   const blocking = /VRAM|power limit/i.test(n.bottleneck);
-  const headroom = Math.round((n.avg / target - 1) * 100);
-  const base = { avg: n.avg, low1: n.low1, headroom, hot, heatWarn, temp: Math.round(temp), bottleneck: n.bottleneck };
+  // FG externo: o log mede a base (que o gerador pode segurar); a meta vale pelo FPS final informado.
+  // Sem total informado, não conclui nem julga só pela base limitada.
+  let avg = n.avg, low1 = n.low1;
+  if (a?.fg === "external") {
+    const total = a.fgTotal && a.fgTotal > 0 ? a.fgTotal : 0;
+    if (!total) {
+      const base = { avg, low1, headroom: 0, hot, heatWarn, temp: Math.round(temp), bottleneck: n.bottleneck };
+      return { ...base, kind: hot || blocking ? "below" : "unknown" };
+    }
+    avg = total;
+    low1 = Math.min(total, Math.round(n.low1 * (total / Math.max(1, n.avg)))); // 1% low final estimado pela mesma razão
+  }
+  const headroom = Math.round((avg / target - 1) * 100);
+  const base = { avg, low1, headroom, hot, heatWarn, temp: Math.round(temp), bottleneck: n.bottleneck };
   if (hot || blocking) return { ...base, kind: "below" };
-  if (!heatWarn && n.avg >= target * 1.15 && n.low1 >= target) return { ...base, kind: "headroom" };
-  if (n.avg >= target && n.low1 >= target * 0.85) return { ...base, kind: "met" };
-  if (n.avg >= target * 0.95 && n.low1 >= target * 0.8) return { ...base, kind: "tolerance" };
+  if (!heatWarn && avg >= target * 1.15 && low1 >= target) return { ...base, kind: "headroom" };
+  if (avg >= target && low1 >= target * 0.85) return { ...base, kind: "met" };
+  if (avg >= target * 0.95 && low1 >= target * 0.8) return { ...base, kind: "tolerance" };
   return { ...base, kind: "below" };
 };
 export const MAX_ROUNDS = 3;
@@ -194,6 +289,7 @@ export const changedParams = (s: OptSession): string[] => {
   const names = new Set<string>();
   for (const run of [...s.config, ...s.perf]) {
     for (const line of run.reply.split("\n")) {
+      if (/^\s*(Se sobrar|Se faltar|If spare|If short|Si sobran|Si faltan)/i.test(line)) continue; // dica opcional não vira trava
       const block = line.match(/^\s*(?:Ajustar|Adjust)\s*:\s*(.+?)\s*$/i);
       if (block && block[1]) { names.add(block[1]); continue; }
       const parts = line.split("|");
@@ -212,7 +308,7 @@ const antiFlip = (s: OptSession): string => {
 /** Pedido de melhoria gráfica: só a pedido do usuário, folga como orçamento, no máximo 2 itens. */
 export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure, headroom: number, session: string, l: ChangeLabels): string =>
   `[Graphics improvement request, explicitly asked by the user because the game already meets its target. Game: ${game}. Device: ${dev}. `
-  + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, priority ${PRIORITY[a.prio]}. Measured headroom budget: about ${headroom}% FPS above the target; spend at most that budget and keep the 1% low at or above the target. `
+  + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + promiseRule + `Measured headroom budget: about ${headroom}% FPS above the target; spend at most that budget and keep the 1% low at or above the target. `
   + (session ? `${session}` : "The attached screenshots are the saved settings screens: use them ONLY to know which options exist and their current values. ")
   + `Measured on this device just now, playing ${m.secs} s (aggregates only, no raw log):\n${m.text}\n`
   + "Suggest ONLY 1 or 2 improvements with the highest visual impact that fit the headroom budget. Never list an option that stays the same, and never lower anything in this request. "
@@ -221,16 +317,16 @@ export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure
   + `<at most 2 blocks, one per improved option, exactly as:\n${changeBlock(l, "before", "reason, short, visual impact")}\nuse the on-screen names from the screenshots>]`;
 
 /** Pedido da sessão de gargalo: a foto guardada serve só para a IA saber as opções a alterar. */
-export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, l: ChangeLabels, db = ""): string => {
-  const base = a.fg ? Math.round(a.fps / 2) : a.fps;
+export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, l: Labels, db = ""): string => {
   return `[Bottleneck request. Game: ${game}. Device: ${dev}. Reported problem: ${symptom}. `
-    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, frame generation ${a.fg ? `yes (base ${base} fps)` : "no"}, priority ${PRIORITY[a.prio]}. `
+    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + promiseRule
     + (session ? `${session}` : "The attached screenshots are the game's settings screens: use them ONLY to know which options exist and their current values. ")
     + `Measured on this device just now, playing ${m.secs} s (initial loading/shader window already discarded; aggregates only, no raw log):\n${m.text}\n`
     + "Use the plugin's Findings and the Dominant bottleneck line; never contradict them. List a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; if no bottleneck was found, say so and offer only optional improvements, clearly marked optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. "
     + "Reply ONLY in this plain format, in the reply language, no introduction or generic warnings:\n"
     + "<one short line: the dominant bottleneck and what the measurement shows>\n"
     + `<one block per changed option, exactly as:\n${changeBlock(l, "before", "reason, short, tied to the measurement")}\nuse the on-screen names from the screenshots; never list an option that stays the same; if none must change, write only that nothing must change>\n`
+    + `"${l.spare}:" <one optional tip>\n"${l.short}:" <one optional tip>\n` + tipRule(a, l)
     + "FPS: <limit>\nTDP: <watts for the current power state> (if plugged in, add the on-battery value)\n"
     + `Add one 'Proton: ...' line only if something should change.${db ? ` ${db}` : ""}]`;
 };
