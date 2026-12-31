@@ -508,7 +508,7 @@ export const improveGraphics = async () => {
     sessionContext(session, "config", true, compareMeasures(session.done.measure, measured), changeLabels()), changeLabels());
   const line = `✨ ${t("sessImproveAsk", { game: state.game, pct: String(v.headroom) })} · 📷`;
   let repeatOnly = false;
-  const reply = await submit({ question: line, audio: 0, shots, extra, proton: false, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
+  const reply = await submit({ question: line, audio: 0, shots, extra, proton: false, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
   if (reply && repeatOnly) { concludeLocal(appid, a, shots, "config", measured, session.done.measure, "repeat"); return; } // só repetição: conclui sem ajuste novo, sem salvar rodada
   if (reply) {
     const cur = loadSession(appid) ?? session;
@@ -554,7 +554,7 @@ export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adj
   const sessionText = session?.perf.length ? sessionContext(session, "perf", adjustedOnly, compareMeasures(before, measured), changeLabels()) : "";
   const extra = bottleneckRequest(game, dev, SYMPTOM[sym], a, measured, sessionText, optLabels(), db);
   let repeatOnly = false;
-  const reply = await submit({ question: line, audio: 0, shots, extra, proton: true, target: a.fps, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
+  const reply = await submit({ question: line, audio: 0, shots, extra, proton: true, target: a.fps, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
   if (reply && repeatOnly) { concludeLocal(appid, a, shots, "perf", measured, before, "repeat"); return; } // só repetição: conclui sem ajuste novo, sem salvar rodada
   if (reply) storeSession(appid, a, shots, "perf", { at: Date.now(), asked: line, reply, measure: measured, symptom: sym });
 };
@@ -701,7 +701,7 @@ export const askSettings = async (a: Answers, withShot = false, opts: { shots?: 
     + (shot ? shotMeta(mine.length, measured) : ""); // metadados curtos das até 4 capturas
   update({ waitShot: null });
   let repeatOnly = false;
-  const reply = await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
+  const reply = await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
   if (reply && repeatOnly && measured) concludeLocal(appid, a, mine, "config", measured, opts.beforeMeasure ?? null, "repeat"); // só repetição: conclui sem ajuste novo, sem salvar rodada
   else if (reply && shot) storeSession(appid, a, mine, "config", { at: Date.now(), asked: line, reply, measure: measured });
   if (auto && !state.pending && state.shots === mine) await removeShot();

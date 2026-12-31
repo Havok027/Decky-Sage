@@ -270,3 +270,35 @@ test("gamescope sem log (mod dxgi): FPS final julga direto, sem total nem dobrar
   assert.match(acc, /NEVER suggest enabling the game's own frame generation/);
   assert.doesNotMatch(acc, /base in log/);
 });
+
+test("peso dos ajustes: troca paga passa, subida sem pagamento corta (47/60, GPU 99%, VRAM 35%)", () => {
+  const { cleanOptReply, weightRule, blockDirection } = mod.exports;
+  const text = "FPS (gamescope final displayed frames): avg 47, 1% low 24, 0.1% low 15\nGPU load %: avg 99.0\nVRAM used %: avg 35.0\nCPU temp C: avg 80.0\nGPU temp C: avg 76.0\n- Dominant bottleneck: GPU (avg load 99%)";
+  const m = { at: 1, secs: 60, text, final: true };
+  const ctx = { target: 60, measure: m };
+  assert.match(weightRule(a, m), /47 fps average against the 60 fps target, GPU load 99%, VRAM 35% used/);
+  assert.match(weightRule(a, m), /ONLY as a trade/);
+  assert.strictEqual(blockDirection(["Ajustar: X", "De: Média → Para: Alta", "Por quê: y"], l), 1);
+  assert.strictEqual(blockDirection(["Ajustar: X", "De: Anisotrópica 2x → Para: Anisotrópica 8x", "Por quê: y"], l), 1);
+  assert.strictEqual(blockDirection(["Ajustar: X", "De: Média → Para: Baixa", "Por quê: y"], l), -1);
+  const base = ["Só mudanças", "",
+    "Ajustar: QUALIDADE DAS TEXTURAS", "De: Média → Para: Alta", "Por quê: VRAM 35% usada, sobra memória.", "",
+    "Ajustar: DENSIDADE DA MULTIDÃO", "De: Média → Para: Baixa", "Por quê: alivia a GPU em 99%.", ""];
+  // filtragem 8x com motivo genérico, sem citar pagamento: cortada mesmo havendo redução
+  const unpaid = cleanOptReply([...base,
+    "Ajustar: FILTRAGEM DE TEXTURAS", "De: Anisotrópica 2x → Para: Anisotrópica 8x", "Por quê: impacto insignificante na GPU.", "",
+    "Se sobrar FPS: Aumente a Filtragem para 16x.", "Se faltar FPS: Reduza a resolução."].join("\n"), l, "none", null, ctx);
+  assert.match(unpaid, /QUALIDADE DAS TEXTURAS/); // textura paga com VRAM folgada fica
+  assert.doesNotMatch(unpaid, /FILTRAGEM/);
+  assert.match(unpaid, /DENSIDADE DA MULTIDÃO/);
+  assert.match(unpaid, /Se sobrar FPS: —/); // sem folga real, sem dica de subida
+  // filtragem paga pela multidão, dito no motivo: troca válida passa inteira
+  const paid = cleanOptReply([...base,
+    "Ajustar: FILTRAGEM DE TEXTURAS", "De: Anisotrópica 2x → Para: Anisotrópica 8x", "Por quê: troca paga pela redução da densidade da multidão; GPU em 99% não sobe sem pagamento.", "",
+    "Se sobrar FPS: —", "Se faltar FPS: Reduza a resolução."].join("\n"), l, "none", null, ctx);
+  assert.match(paid, /FILTRAGEM DE TEXTURAS/);
+  // acima da meta, subida normal não é cortada
+  const above = { target: 60, measure: { ...m, text: text.replace("avg 47", "avg 71") } };
+  assert.match(cleanOptReply([...base,
+    "Ajustar: FILTRAGEM DE TEXTURAS", "De: Anisotrópica 2x → Para: Anisotrópica 8x", "Por quê: nitidez."].join("\n"), l, "none", null, above), /FILTRAGEM/);
+});

@@ -101,22 +101,83 @@ export const stabilityAccount = (a: Answers, m: Measure | null): string => {
   return `Plugin-computed account: average ${n.avg} fps already at the ${a.fps} fps target, but 1% low ${n.low1} is below the ${Math.round(a.fps * 0.8)} fps tolerance: the problem is stability/drops, NOT the average; do NOT claim the target was met with stability, and focus any new step on raising the 1% low. `;
 };
 
-/** Dicas opcionais Se sobrar/Se faltar conforme a prioridade: 1 cada, um degrau, nada exagerado. */
-export const tipRule = (a: Answers, l: Pick<Labels, "spare" | "short">): string => {
+/** Peso dos ajustes: subir não é proibido, mas troca precisa fechar a conta. Abaixo da meta,
+ * um item só sobe se a redução de outro paga o peso e o ganho no foco vale; sem isso, só reduz. */
+export const weightRule = (a: Answers, m: Measure | null): string => {
+  const n = m ? parseMeasure(m.text) : null;
+  const gpu = m ? Number(m.text.match(/GPU load %: avg ([\d.]+)/)?.[1] ?? 0) : 0;
+  const vram = m ? Number(m.text.match(/VRAM used %: avg ([\d.]+)/)?.[1] ?? 0) : 0;
+  const nums = n ? `Measured: ${n.avg} fps average against the ${a.fps} fps target${gpu ? `, GPU load ${Math.round(gpu)}%` : ""}${vram ? `, VRAM ${Math.round(vram)}% used` : ""}. ` : "";
+  return nums
+    + "Weight rule: before suggesting any change, weigh what each option costs, what lowering it frees, and what it delivers for the chosen priority. "
+    + "Below the target, raising an option is allowed ONLY as a trade: another option must be lowered enough to pay for the extra weight, and the gain for the priority must be worth that weight; the reason must name the trade and cite the measured numbers above. "
+    + "If the trade does not close, do not raise anything: only lower what the target requires. "
+    + "Textures weigh little when VRAM use is low, so raising textures can be paid by spare VRAM; anisotropic filtering and similar GPU options weigh more when GPU load is already saturated, so never justify them with a generic 'negligible impact' claim. "
+    + "This holds for every priority; only what the priority values in the trade changes. ";
+};
+
+/** Dicas opcionais Se sobrar/Se faltar conforme a prioridade: 1 cada, um degrau, nada exagerado.
+ * "Se sobrar" só existe com folga real: abaixo da meta a dica é redução ou troca paga. */
+export const tipRule = (a: Answers, l: Pick<Labels, "spare" | "short">, m?: Measure | null): string => {
+  const n = m ? parseMeasure(m.text) : null;
+  const below = !!n && n.avg < a.fps;
   const by: Record<Answers["prio"], string> = {
     qual: "if FPS is spare, suggest ONE graphics improvement with the highest visual impact; if FPS falls short, suggest the ONE reduction with the smallest visual loss",
     perf: "if FPS is spare, keep the margin (at most one light tip, or none); if FPS falls short, suggest the ONE reduction with the biggest FPS gain",
     bal: "if FPS is spare, suggest one balanced graphics improvement; if FPS falls short, suggest one balanced reduction",
     bat: "if FPS is spare, suggest keeping the margin for battery (at most one light tip, or none); if FPS falls short, suggest the ONE reduction that saves the most power",
   };
-  return `Optional tips, following the chosen priority: ${by[a.prio]}. At most ONE tip in "${l.spare}:" and ONE in "${l.short}:", one step only, nothing exaggerated; tips are optional, never count as required changes, never block concluding and never require a new measurement. If there is no spare/shortfall, write only that there is none. `;
+  return `Optional tips, following the chosen priority: ${by[a.prio]}. At most ONE tip in "${l.spare}:" and ONE in "${l.short}:", one step only, nothing exaggerated; tips are optional, never count as required changes, never block concluding and never require a new measurement. If there is no spare/shortfall, write only that there is none. `
+    + (below ? `There is NO spare FPS in this measurement (${n!.avg} of ${a.fps} fps): the "${l.spare}:" tip must say there is none, and any tip is a reduction or a trade whose lowering pays for the raise, named in the tip. ` : "");
 };
 
 /** Limpa a resposta da IA antes de mostrar/salvar: ajuste obrigatório só dentro do bloco
  * Ajustar/De → Para/Por quê; dica só nas linhas Se sobrar/Se faltar (1 cada); com FG externo,
  * qualquer sugestão de ligar o FG nativo é cortada. */
-export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"], session?: OptSession | null): string => {
+/** Direção de um bloco De → Para quando os valores são comparáveis (escala conhecida ou número).
+ * 1 = sobe, -1 = reduz, 0 = não dá para saber (na dúvida, não cortar). */
+const SCALE: Record<string, number> = {
+  desligado: 0, off: 0, desactivado: 0, desativado: 0, ligado: 1, on: 1, activado: 1, ativado: 1,
+  baixa: 1, baixo: 1, low: 1, baja: 1, bajo: 1, "média": 2, "médio": 2, medium: 2, media: 2, medio: 2,
+  alta: 3, alto: 3, high: 3, ultra: 4, "máxima": 4, "máximo": 4, max: 4, "máxima calidad": 4,
+};
+const valueRank = (raw: string): number | null => {
+  const s = raw.toLowerCase().replace(/[\[\]()]/g, " ").trim();
+  const num = s.match(/(\d+(?:[.,]\d+)?)\s*x?\b/);
+  for (const w of s.split(/[^a-záéíóúàâêôãõçñ]+/)) if (w in SCALE) return SCALE[w];
+  return num ? Number(num[1].replace(",", ".")) : null;
+};
+export const blockDirection = (block: string[], l: Pick<Labels, "from" | "to">): number => {
+  const line = block.find((x) => x.trim().startsWith(`${l.from}:`)) ?? "";
+  const parts = line.split(/→|->/);
+  if (parts.length < 2) return 0;
+  const from = valueRank(parts[0].slice(parts[0].indexOf(":") + 1));
+  const to = valueRank(parts.slice(1).join(" "));
+  if (from === null || to === null || from === to) return 0;
+  // escala de palavras e número solto não se misturam: 2x -> 8x é número dos dois lados, ok
+  return to > from ? 1 : -1;
+};
+
+export interface CleanCtx { target: number; measure: Measure | null }
+
+export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"], session?: OptSession | null, ctx?: CleanCtx): string => {
   const applied = session ? appliedChanges(session) : [];
+  // Abaixo da meta: subida só como troca paga (motivo cita o pagamento e há redução na resposta)
+  // ou textura com VRAM folgada. Sem isso, o bloco é cortado. Na dúvida de direção, não corta.
+  const n = ctx?.measure ? parseMeasure(ctx.measure.text) : null;
+  const below = !!ctx && !!n && n.avg < ctx.target;
+  const vram = ctx?.measure ? Number(ctx.measure.text.match(/VRAM used %: avg ([\d.]+)/)?.[1] ?? 0) : 0;
+  const allBlocks: string[][] = [];
+  const srcLines = text.split("\n");
+  for (let i = 0; i < srcLines.length; i++)
+    if (srcLines[i].trim().startsWith(`${l.adjust}:`)) allBlocks.push(srcLines.slice(i, i + 3));
+  const hasReduction = allBlocks.some((b) => blockDirection(b, l) < 0);
+  const paidTrade = (block: string[]): boolean => {
+    const joined = block.join(" ").toLowerCase();
+    // qualidade das texturas paga com VRAM folgada; filtragem de texturas é GPU, não entra aqui
+    if (/textur/.test(joined) && !/(filtrag|filter|anisotr)/.test(joined) && vram > 0 && vram <= 70) return true;
+    return hasReduction && /(paga|pago|compensa|troca|offset|paid by|pays for|trade)/.test(joined);
+  };
   const fgOn = /(gera|frame\s*gen|fg\b)/i;
   const turnOn = /(lig|ativ|habilit|enable|turn on|activ|encend)/i;
   const out: string[] = [];
@@ -134,6 +195,8 @@ export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"], sessio
       const [head, ...rest] = trimmed.split(":");
       const tip = rest.join(":").split(";")[0].trim(); // uma dica só, sem lista
       if (fg === "external" && fgOn.test(tip) && turnOn.test(tip)) { out.push(`${head}: —`); continue; }
+      // sem folga real não há "se sobrar": só redução ou troca paga nomeada na dica
+      if (below && isSpare && !/(paga|pago|compensa|troca|offset|paid by|pays for|trade|reduz|baix|lower|reduce|baj)/i.test(tip)) { out.push(`${head}: —`); continue; }
       out.push(tip ? `${head}: ${tip}` : trimmed);
       continue;
     }
@@ -144,6 +207,7 @@ export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"], sessio
       if (inTips) continue; // dica fora do formato de dica não vira ajuste obrigatório
       if (isRepeatedBlock(block, l, applied)) continue; // já aplicado: a foto guardada mostra o valor antigo, não repetir
       if (fg === "external" && fgOn.test(joined) && turnOn.test(joined)) continue; // nunca ligar FG nativo com externo ativo
+      if (below && blockDirection(block, l) > 0 && !paidTrade(block)) continue; // subida sem pagamento abaixo da meta
       out.push(...block);
       continue;
     }
@@ -166,7 +230,7 @@ export const hasAdjustBlock = (text: string, l: Pick<Labels, "adjust">): boolean
 
 export const settingsRequest = (game: string, dev: string, a: Answers, shot: boolean, m: Measure | null, l: Labels, session = ""): string => {
   return `[Settings request. Game: ${game}. Device: ${dev}. Game render resolution: ${a.res}. Target FPS: ${a.fps}. `
-    + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule
+    + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m)
     + `FSR 4 mod: ${a.fsr ? "yes, enabled by the user" : "no"}. Priority: ${PRIORITY[a.prio]}. `
     + "Do NOT default everything to Low: use Low only for a heavy option when the priority or the target requires it. "
     + (session ? session : "Ignore settings recommended earlier in this chat. ")
@@ -181,7 +245,7 @@ export const settingsRequest = (game: string, dev: string, a: Answers, shot: boo
     + (shot
       ? `<one block per changed option, exactly as:\n${changeBlock(l, "before", "reason, short, tied to the measurement")}\nif none must change, write only "${l.none}">\n`
       : `<one block per option, exactly as:\n${changeBlock(l, "before, current value or unknown", "reason, short, tied to the measurement")}>\n`)
-    + `<blank line>\n"${l.spare}:" <one optional tip>\n"${l.short}:" <one optional tip>\n` + tipRule(a, l)
+    + `<blank line>\n"${l.spare}:" <one optional tip>\n"${l.short}:" <one optional tip>\n` + tipRule(a, l, m)
     + "Add one 'Proton: ...' line only if something should change. This format overrides any other instruction about length or Proton.]";
 };
 
@@ -401,14 +465,14 @@ export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure
 /** Pedido da sessão de gargalo: a foto guardada serve só para a IA saber as opções a alterar. */
 export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, l: Labels, db = ""): string => {
   return `[Bottleneck request. Game: ${game}. Device: ${dev}. Reported problem: ${symptom}. `
-    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule
+    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m)
     + (session ? `${session}` : "The attached screenshots are the game's settings screens: use them ONLY to know which options exist and their current values. ")
     + `Measured on this device just now, playing ${m.secs} s (initial loading/shader window already discarded; aggregates only, no raw log):\n${m.text}\n`
     + "Use the plugin's Findings and the Dominant bottleneck line; never contradict them. List a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; if no bottleneck was found, say so and offer only optional improvements, clearly marked optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. "
     + "Reply ONLY in this plain format, in the reply language, no introduction or generic warnings:\n"
     + "<one short line: the dominant bottleneck and what the measurement shows>\n"
     + `<one block per changed option, exactly as:\n${changeBlock(l, "before", "reason, short, tied to the measurement")}\nuse the on-screen names from the screenshots; never list an option that stays the same; if none must change, write only that nothing must change>\n`
-    + `"${l.spare}:" <one optional tip>\n"${l.short}:" <one optional tip>\n` + tipRule(a, l)
+    + `"${l.spare}:" <one optional tip>\n"${l.short}:" <one optional tip>\n` + tipRule(a, l, m)
     + "FPS: <limit>\nTDP: <watts for the current power state> (if plugged in, add the on-battery value)\n"
     + `Add one 'Proton: ...' line only if something should change.${db ? ` ${db}` : ""}]`;
 };

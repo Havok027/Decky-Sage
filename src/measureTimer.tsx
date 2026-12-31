@@ -1,6 +1,7 @@
 import * as deckyUi from "@decky/ui";
 import { Router } from "@decky/ui";
 import { useEffect, useState } from "react";
+import { t } from "./i18n";
 
 /** Timer da medição por cima do jogo, na camada global da Steam UI.
  *
@@ -57,7 +58,9 @@ function CompositionRequest() {
   return null;
 }
 
-type TimerState = { endsAt: number; appid: string } | null;
+type TimerState = { endsAt: number; appid: string; done: boolean } | null;
+const DONE_MS = 4000; // "Medido ✓" fica alguns segundos depois que o tempo para
+const RENEW_MS = 3000; // renova o pedido de composição: sem isso ele expira e o timer some cedo
 let current: TimerState = null;
 const listeners = new Set<() => void>();
 const publish = () => { for (const fn of listeners) fn(); };
@@ -67,7 +70,13 @@ let panelVisible: () => boolean = () => false;
 export const setPanelCheck = (fn: () => boolean) => { panelVisible = fn; };
 
 export const startMeasureTimer = (secs: number, appid: string) => {
-  current = { endsAt: Date.now() + secs * 1000, appid };
+  current = { endsAt: Date.now() + secs * 1000, appid, done: false };
+  publish();
+};
+/** Medição terminou: mostra "Medido ✓" por alguns segundos em vez de sumir na hora. */
+export const finishMeasureTimer = () => {
+  if (!current || current.done) return;
+  current = { ...current, endsAt: Date.now() + DONE_MS, done: true };
   publish();
 };
 export const stopMeasureTimer = () => {
@@ -93,22 +102,26 @@ export function MeasureTimer() {
     return () => clearInterval(timer);
   }, [active]);
   if (!active) return null;
-  const left = Math.ceil((active.endsAt - Date.now()) / 1000);
+  const now = Date.now();
+  const left = Math.ceil((active.endsAt - now) / 1000);
   const running = String((Router.MainRunningApp as any)?.appid ?? "");
-  if (left <= 0 || running !== active.appid || panelVisible()) {
-    if (left <= 0 || running !== active.appid) queueMicrotask(stopMeasureTimer);
-    return null;
+  if (running !== active.appid) { queueMicrotask(stopMeasureTimer); return null; }
+  if (left <= 0) {
+    // tempo parou: vira "Medido ✓" por alguns segundos, depois some
+    queueMicrotask(active.done ? stopMeasureTimer : finishMeasureTimer);
+    if (!active.done) return null;
   }
+  if (panelVisible()) return null;
   return (
     <>
-      {useComposition ? <CompositionRequest /> : null}
+      {useComposition ? <CompositionRequest key={Math.floor(now / RENEW_MS)} /> : null}
       <div style={{
         position: "fixed", top: 12, left: 12, zIndex: 7002, pointerEvents: "none",
         background: "rgba(0,0,0,.72)", color: "#4ade80", border: "1px solid rgba(74,222,128,.55)",
         borderRadius: 8, padding: "4px 12px", fontSize: 28, fontWeight: 700,
         fontVariantNumeric: "tabular-nums", lineHeight: 1.2,
       }}>
-        Sage {fmt(left)}
+        {active.done ? t("capMeasured") : `Sage ${fmt(Math.max(left, 0))}`}
       </div>
     </>
   );

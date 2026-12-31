@@ -1,6 +1,5 @@
-# Decky-Sage 0.4.39
+# Decky-Sage 0.4.40
 
-- Medição nova, fonte única: o FPS final vem dos quadros do gamescope, o mesmo número que a Steam mostra, já com mod e geração de quadros externa. MangoHud saiu do fluxo: sem log, sem preparar o jogo, sem reiniciar para medir. Média, 1% low e stutter saem das amostras; temperaturas, uso, VRAM, RAM e bateria seguem da leitura do aparelho.
-- Botão Avaliar removido da página do jogo, com o ajuste de posição. A medição começa pelo formulário, com o jogo aberto. Preparo antigo nas opções de inicialização é limpo uma vez, preservando suas edições.
-- Timer da medição na tela, pequeno no canto, sem roubar o controle e escondido com o menu aberto. Aviso de início e fim continua como reserva.
-- Se o gamescope não der FPS, o plugin avisa o motivo e pede o FPS total visto no formulário, sem inventar número.
+- Timer da medição fica na tela até o tempo parar, renovando a composição que antes expirava e fazia ele sumir cedo. Ao terminar, mostra "Medido ✓" por alguns segundos e some sozinho.
+- Peso dos ajustes: a IA avalia quanto cada opção consome, libera e entrega no foco escolhido. Abaixo da meta, subir um item só como troca paga pela redução de outro, com o motivo citando a troca e os números da medição; se a troca não fecha, só reduz o necessário. Textura com VRAM folgada pesa pouco; filtragem com GPU saturada precisa de pagamento dito.
+- Conferência no plugin: subida abaixo da meta sem pagamento é cortada antes de mostrar, e "Se sobrar FPS" só aparece com folga real.

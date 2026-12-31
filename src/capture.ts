@@ -1,6 +1,6 @@
 import { Router } from "@decky/ui";
 import { cancelMeasure, measure } from "./api";
-import { startMeasureTimer, stopMeasureTimer } from "./measureTimer";
+import { finishMeasureTimer, startMeasureTimer, stopMeasureTimer } from "./measureTimer";
 
 /** Medição pelo gamescope enquanto o usuário joga: usada pelos fluxos de configuração e gargalo. */
 export const WARMUP = 120; // ignora menus e carregamento
@@ -52,12 +52,14 @@ export const captureLog = async (token: number, appid: string, secs: number, fps
       clearInterval(watch);
     }
   }, 2000);
+  let measured = false;
   try {
     const text = await measure(secs, fps, appid);
     if (token !== session) return null; // nunca devolve resultado de sessão velha
     if (!text) return "";
-    return text.includes("FPS: not measured") ? NO_FPS : text;
+    measured = !text.includes("FPS: not measured");
+    return measured ? text : NO_FPS;
   } catch {
     return token === session ? "" : null;
-  } finally { clearInterval(watch); stopMeasureTimer(); }
+  } finally { clearInterval(watch); if (measured) finishMeasureTimer(); else stopMeasureTimer(); }
 };

@@ -7,13 +7,14 @@ const ts = require("typescript");
 // capture.ts importa @decky/ui e ./api: stubs mínimos com o mesmo contrato usado
 let running = "123";
 let cancelled = 0;
+let finished = 0, stopped = 0;
 const stubs = {
   "@decky/ui": { Router: { get MainRunningApp() { return running ? { appid: running } : null; } } },
   "./api": {
     cancelMeasure: async () => { cancelled++; },
     measure: async () => "FPS (gamescope final displayed frames): avg 60, 1% low 50",
   },
-  "./measureTimer": { startMeasureTimer: () => {}, stopMeasureTimer: () => {} },
+  "./measureTimer": { startMeasureTimer: () => {}, stopMeasureTimer: () => { stopped++; }, finishMeasureTimer: () => { finished++; } },
 };
 const source = fs.readFileSync(path.join(__dirname, "..", "src", "capture.ts"), "utf8");
 const mod = { exports: {} };
@@ -28,6 +29,7 @@ test("skip vale só para a sessão atual e cancelar acorda a espera", async () =
   const pending = captureLog(first, "123", 20, 60, () => {});
   skipWarmup(); // Iniciar agora: pula os 120 s desta sessão
   assert.match(await pending, /avg 60/);
+  assert.strictEqual(finished, 1); // terminou medindo: "Medido ✓", não some na hora
   assert.ok(Date.now() - started < 5000);
 
   const second = newCapture(); // sessão nova não herda o skip
