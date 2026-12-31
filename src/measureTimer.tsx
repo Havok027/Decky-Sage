@@ -8,14 +8,25 @@ import { t } from "./i18n";
  * Desenhar na camada global não basta: sem pedir composição ao Steam, ela só
  * aparece com a UI visível (QAM aberto). Segurar um pedido de composição
  * mínima no nível Notification enquanto o timer está na tela faz o gamescope
- * compor a camada acima do jogo, com o input continuando no jogo — mesmo
- * mecanismo dos overlays Decky conhecidos. Se o hook interno não for
- * encontrado (atualização do Steam), o timer simplesmente não compõe e a
- * notificação de início/fim segue como reserva.
+ * compor a camada acima do jogo, com o input continuando no jogo.
+ *
+ * Dois caminhos para o mesmo pedido, método provado no aparelho pelo HUD do
+ * painel de controle: primeiro o hook interno da Steam, achado nos módulos;
+ * se ele não estiver alcançável (na Steam atual o hook mora dentro do bundle
+ * e a busca em módulos não chega nele), o pedido vai direto na loja de
+ * composição da janela principal, que continua acessível. Sem nenhum dos
+ * dois, o timer não compõe e a notificação de início/fim segue como reserva.
  */
 const COMPOSITION_NOTIFICATION = 1;
+const REQUEST_NAME = "DeckySage";
 
 type CompositionHook = (level: number) => void;
+
+type CompositionStore = {
+  AddMinimumCompositionStateRequest: (level: number, name: string) => void;
+  ChangeMinimumCompositionStateRequest: (from: number, to: number, name: string) => void;
+  RemoveMinimumCompositionStateRequest: (level: number, name: string) => void;
+};
 
 function isCompositionHook(fn: unknown): fn is CompositionHook {
   if (typeof fn !== "function") return false;
@@ -26,13 +37,17 @@ function isCompositionHook(fn: unknown): fn is CompositionHook {
     && !src.includes("m_mapCompositionStateRequests");
 }
 
-function findCompositionHook(): CompositionHook | null {
+/** Só o acerto fica guardado: não achar agora não pode condenar as próximas medições. */
+let cachedHook: CompositionHook | null = null;
+
+function findModuleHook(): CompositionHook | null {
+  if (cachedHook) return cachedHook;
   const ui = deckyUi as Record<string, unknown>;
   try {
     const findExport = ui.findModuleExport as ((pred: (e: unknown) => boolean) => unknown) | undefined;
     if (typeof findExport === "function") {
       const found = findExport((e) => isCompositionHook(e));
-      if (isCompositionHook(found)) return found;
+      if (isCompositionHook(found)) return (cachedHook = found);
     }
     const findChild = ui.findModuleChild as ((pred: (m: unknown) => unknown) => unknown) | undefined;
     if (typeof findChild === "function") {
@@ -44,18 +59,67 @@ function findCompositionHook(): CompositionHook | null {
         }
         return undefined;
       });
-      if (isCompositionHook(found)) return found;
+      if (isCompositionHook(found)) return (cachedHook = found);
     }
-  } catch { /* sem hook: fica a notificação de início/fim */ }
+  } catch { /* busca falhou: tenta a loja da janela principal */ }
   return null;
 }
 
-const useComposition = findCompositionHook();
+/** Loja de composição da janela principal da Steam, se ela já subiu. */
+function mainWindowStore(): CompositionStore | null {
+  const store = (globalThis as {
+    SteamUIStore?: { WindowStore?: { GamepadUIMainWindowInstance?: { CompositionStateStore?: Partial<CompositionStore> } } };
+  }).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.CompositionStateStore;
+  return store
+    && typeof store.AddMinimumCompositionStateRequest === "function"
+    && typeof store.ChangeMinimumCompositionStateRequest === "function"
+    && typeof store.RemoveMinimumCompositionStateRequest === "function"
+    ? store as CompositionStore
+    : null;
+}
 
-/** Não desenha nada: só segura o pedido de composição enquanto montado. */
-function CompositionRequest() {
-  if (useComposition) useComposition(COMPOSITION_NOTIFICATION);
+type CompositionPath =
+  | { kind: "hook"; hook: CompositionHook }
+  | { kind: "store"; store: CompositionStore };
+
+function resolveComposition(): CompositionPath | null {
+  const hook = findModuleHook();
+  if (hook) return { kind: "hook", hook };
+  const store = mainWindowStore();
+  return store ? { kind: "store", store } : null;
+}
+
+function HookRequest({ hook }: { hook: CompositionHook }) {
+  hook(COMPOSITION_NOTIFICATION);
   return null;
+}
+
+function StoreRequest({ store }: { store: CompositionStore }) {
+  useEffect(() => {
+    try { store.AddMinimumCompositionStateRequest(COMPOSITION_NOTIFICATION, REQUEST_NAME); } catch { /* sem composição: fica a notificação */ }
+    return () => {
+      try { store.RemoveMinimumCompositionStateRequest(COMPOSITION_NOTIFICATION, REQUEST_NAME); } catch { /* janela já caiu */ }
+    };
+  }, [store]);
+  return null;
+}
+
+/** Não desenha nada: só segura o pedido de composição enquanto montado.
+ * O caminho é resolvido a cada montagem (nada de desistir no carregamento do
+ * plugin) e, se a Steam ainda não subiu, procura de novo enquanto o timer
+ * estiver na tela. */
+function CompositionRequest() {
+  const [path, setPath] = useState<CompositionPath | null>(resolveComposition);
+  useEffect(() => {
+    if (path) return;
+    const timer = setInterval(() => {
+      const found = resolveComposition();
+      if (found) setPath(found);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [path]);
+  if (!path) return null;
+  return path.kind === "hook" ? <HookRequest hook={path.hook} /> : <StoreRequest store={path.store} />;
 }
 
 type TimerState = { endsAt: number; appid: string; done: boolean } | null;
@@ -119,7 +183,7 @@ export function MeasureTimer() {
   const hidden = panelVisible();
   return (
     <>
-      {useComposition ? <CompositionRequest /> : null}
+      <CompositionRequest />
       <div style={{
         position: "fixed", top: 12, left: 12, zIndex: 7002, pointerEvents: "none",
         visibility: hidden ? "hidden" : "visible",

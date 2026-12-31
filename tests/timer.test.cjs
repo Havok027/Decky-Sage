@@ -19,3 +19,18 @@ test("timer: composição montada a medição inteira, sem remontar", () => {
   assert.doesNotMatch(src, /if \(!active\.done\) return null/);
   assert.match(src, /capMeasured/);
 });
+
+test("timer: fallback direto na janela principal quando o hook não é alcançável", () => {
+  // Na Steam atual o hook mora no bundle e a busca em módulos não chega nele;
+  // o pedido vai direto na loja de composição da janela principal.
+  assert.match(src, /GamepadUIMainWindowInstance/);
+  assert.match(src, /CompositionStateStore/);
+  assert.match(src, /AddMinimumCompositionStateRequest\(COMPOSITION_NOTIFICATION, REQUEST_NAME\)/);
+  assert.match(src, /RemoveMinimumCompositionStateRequest\(COMPOSITION_NOTIFICATION, REQUEST_NAME\)/);
+  assert.match(src, /REQUEST_NAME = "DeckySage"/);
+  // Nada de resolver uma vez no carregamento e desistir: resolve a cada
+  // montagem e procura de novo enquanto o timer estiver na tela.
+  assert.doesNotMatch(src, /const useComposition = findCompositionHook\(\)/);
+  assert.match(src, /useState<CompositionPath \| null>\(resolveComposition\)/);
+  assert.match(src, /setInterval\(\(\) => \{\s*const found = resolveComposition\(\)/);
+});
