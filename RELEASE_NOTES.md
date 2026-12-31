@@ -1,5 +1,6 @@
-# Decky-Sage 0.4.37
+# Decky-Sage 0.4.38
 
-- Via MAKO, o MangoHud fica depois da geração de quadros e o log conta os quadros finais exibidos, os mesmos da Steam. A medição preparada pelo MAKO passa a ser marcada e a meta, a tolerância e a folga são julgadas direto pelo log, sem dobrar e sem pedir o campo "FPS total que você vê" (ele só aparece fora do modo MAKO).
-- A IA recebe a conta certa nesse modo: log já é o FPS final com FG externo, base real desconhecida, sem julgar base mínima pelo log e sem sugerir ligar o FG nativo.
-- Fora do MAKO, nada muda: com FG externo o log continua sendo a base e o total informado continua valendo para julgar a meta. Medição antiga, sem a marca do MAKO, não vira final retroativamente.
+- Qualidade visual: média na meta com 1% low a partir de 70% do alvo conclui como tolerância (ex.: 60 FPS com 1% low 42 em meta de 60). Equilibrado, Desempenho e bateria mantêm o critério atual.
+- A sessão lista os ajustes já aplicados como valores atuais, acima da foto guardada, que ainda mostra os valores antigos. A IA não deve repetir ajuste já feito; só degrau novo, com ganho relevante.
+- Conferência antes de mostrar: bloco repetido do ajuste já aplicado é cortado. Se a resposta só trouxer repetição, a sessão conclui sem ajuste novo, sem salvar rodada repetida.
+- Quando a média já está na meta e o 1% low está abaixo da tolerância, a conta pronta para a IA aponta estabilidade/queda como problema, não a média.
