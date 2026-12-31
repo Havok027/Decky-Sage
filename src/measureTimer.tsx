@@ -60,7 +60,9 @@ function CompositionRequest() {
 
 type TimerState = { endsAt: number; appid: string; done: boolean } | null;
 const DONE_MS = 4000; // "Medido ✓" fica alguns segundos depois que o tempo para
-const RENEW_MS = 3000; // renova o pedido de composição: sem isso ele expira e o timer some cedo
+// O pedido de composição fica montado a medição inteira, sem remontar:
+// remontar derruba o pedido por um instante e a camada só volta a compor
+// quando a Steam redesenha por outro motivo (teclado, QAM, troca de cena).
 let current: TimerState = null;
 const listeners = new Set<() => void>();
 const publish = () => { for (const fn of listeners) fn(); };
@@ -89,7 +91,7 @@ const fmt = (left: number) => `${String(Math.floor(left / 60)).padStart(2, "0")}
 
 /** Componente global: pequeno no canto superior esquerdo, sem input, some ao fim/cancelar/sair. */
 export function MeasureTimer() {
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     const fn = () => setTick((n) => n + 1);
     listeners.add(fn);
@@ -106,22 +108,29 @@ export function MeasureTimer() {
   const left = Math.ceil((active.endsAt - now) / 1000);
   const running = String((Router.MainRunningApp as any)?.appid ?? "");
   if (running !== active.appid) { queueMicrotask(stopMeasureTimer); return null; }
+  const done = active.done || left <= 0;
   if (left <= 0) {
-    // tempo parou: vira "Medido ✓" por alguns segundos, depois some
+    // tempo parou: vira "Medido ✓" por alguns segundos, depois some;
+    // sem retornar null no meio, para não desmontar a composição
     queueMicrotask(active.done ? stopMeasureTimer : finishMeasureTimer);
-    if (!active.done) return null;
   }
-  if (panelVisible()) return null;
+  // Com painel/QAM aberto o timer fica invisível, mas o pedido de composição
+  // continua montado: ao fechar, ele volta sem depender de a Steam redesenhar.
+  const hidden = panelVisible();
   return (
     <>
-      {useComposition ? <CompositionRequest key={Math.floor(now / RENEW_MS)} /> : null}
+      {useComposition ? <CompositionRequest /> : null}
       <div style={{
         position: "fixed", top: 12, left: 12, zIndex: 7002, pointerEvents: "none",
+        visibility: hidden ? "hidden" : "visible",
+        // Mudança visual mínima a cada tick força o redesenho da camada;
+        // só trocar o texto do segundo não bastava no aparelho.
+        transform: tick % 2 ? "translateZ(0)" : "translate3d(0.01px,0,0)",
         background: "rgba(0,0,0,.72)", color: "#4ade80", border: "1px solid rgba(74,222,128,.55)",
         borderRadius: 8, padding: "4px 12px", fontSize: 28, fontWeight: 700,
         fontVariantNumeric: "tabular-nums", lineHeight: 1.2,
       }}>
-        {active.done ? t("capMeasured") : `Sage ${fmt(Math.max(left, 0))}`}
+        {done ? t("capMeasured") : `Sage ${fmt(Math.max(left, 0))}`}
       </div>
     </>
   );
