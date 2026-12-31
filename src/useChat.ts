@@ -2,7 +2,7 @@ import { addEventListener, removeEventListener, toaster } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { ask, cancelAsk, mangoActive, mangoClean, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, shotFull, pinShots, unpinShots, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
-import { watchLaunch } from "./launch";
+import { launchHasMako, watchLaunch } from "./launch";
 import { bottleneckRequest, cleanOptReply, clearSession, compareMeasures, loadMeasure, loadSession, logSummary, MAX_ROUNDS, qualityRequest, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
 import type { Measure, OptSession, SessionRun } from "./optimizeData";
 import { captureLog, measureSecs, newCapture, skipWarmup, sleep } from "./capture";
@@ -500,7 +500,7 @@ export const improveGraphics = async () => {
   update({ capture: "" });
   if (text === null) return;
   if (!text) { notify("capFail"); return; }
-  const measured: Measure = { at: Date.now(), secs: 60, text };
+  const measured: Measure = { at: Date.now(), secs: 60, text, mako: await launchHasMako(appid) };
   saveMeasure(appid, measured);
   const v = verdictMeasure(measured, a.fps, a);
   if (v.kind === "unknown") { notify("fgTotalHint"); return; } // sem total final, não julga pela base limitada
@@ -538,7 +538,7 @@ export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adj
   update({ capture: "" });
   if (text === null) return; // cancelada: nada é enviado
   if (!text) { notify("capFail"); return; }
-  const measured: Measure = { at: Date.now(), secs, text };
+  const measured: Measure = { at: Date.now(), secs, text, mako: await launchHasMako(appid) };
   saveMeasure(appid, measured);
   const before = session?.perf[session.perf.length - 1]?.measure ?? null;
   if (session?.perf.length && adjustedOnly) { // verificação: o plugin decide o final, sem IA
@@ -608,7 +608,7 @@ const captureThenAsk = async (wait: Wait, shotsIn: Shot[] = state.shots, adjuste
   notify("capWarn", undefined, { time: fmtTime(secs) });
   const text = await captureLog(mine, appid, secs, wait.a.fps, () => { update({ capture: "measure" }); notify("capStart", undefined, { time: fmtTime(secs) }); });
   if (text === null) { if (held?.token === mine) giveBack(); return; }
-  if (text) saveMeasure(appid, { at: Date.now(), secs, text });
+  if (text) saveMeasure(appid, { at: Date.now(), secs, text, mako: await launchHasMako(appid) });
   while (held?.token === mine && (state.pending || state.shooting || state.recording)) await sleep(1000, mine); // não atropela outra mensagem
   if (held?.token !== mine) return; // cancelada ou substituída: nada é enviado
   if (!text || chatKey() !== wait.chat) { giveBack(); notify("capFail"); return; }

@@ -2,7 +2,7 @@ import { ModalRoot, Navigation, showModal, TextField } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { mangoStatus } from "./api";
 import { t } from "./i18n";
-import { enableMango, evalState, hasBackup, previewOptions, restartGame, restoreLaunchOptions } from "./launch";
+import { enableMango, evalState, hasBackup, launchHasMako, previewOptions, restartGame, restoreLaunchOptions } from "./launch";
 import { loadAnswers, Row, saveAnswers } from "./Questionnaire";
 import type { Answers, FgSource } from "./types";
 import { loadSession, sessionMismatch, verdictMeasure } from "./optimizeData";
@@ -58,7 +58,8 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
   const [mango, setMango] = useState<Mango | null>(null);
   const [armed, setArmed] = useState(hasBackup(appid));
   const refresh = async () => { const m = await mangoStatus().catch(() => null); setMango(m); return m; };
-  useEffect(() => { void refresh(); void evalState(appid).then((v) => { if (v !== null) setArmed(v); }); }, []); // estado pelo comando real
+  const [mako, setMako] = useState(false); // via MAKO o log já é o FPS final: sem campo de total
+  useEffect(() => { void refresh(); void evalState(appid).then((v) => { if (v !== null) setArmed(v); }); void launchHasMako(appid).then(setMako).catch(() => {}); }, []); // estado pelo comando real
   const ready = (m: Mango | null) => !!m?.launched && m.found; // MangoHud ativo nesta sessão do jogo
   const summary = `${game} · ${device}`;
 
@@ -105,7 +106,7 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
           options={[["none", t("upNone")], ["fsr", t("upFsr")], ["fsr4", t("upFsr4")]]} />
         <Row label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })} cols="g3"
           options={[["none", t("fgNone")], ["native", t("fgNative")], ["external", t("fgExternal")]] as Array<[FgSource, string]>} />
-        {a.fg === "external" && <>
+        {a.fg === "external" && !mako && <>
           <TextField label={t("rFgTotal")} value={a.fgTotal ? String(a.fgTotal) : ""}
             onChange={(e) => setA({ ...a, fgTotal: Math.max(0, Math.min(999, Number(e.target.value.replace(/\D/g, "")) || 0)) })} />
           <div className="px-hint">{t("fgTotalHint")}</div>

@@ -1,7 +1,9 @@
 /** Partes sem interface do "Otimizar": medição salva por jogo e o pedido de configurações. */
 import type { Answers } from "./types";
 
-export interface Measure { at: number; secs: number; text: string }
+/** mako = captura preparada via MAKO (env depois do mako-run): o MangoHud fica depois da geração
+ * e o log conta os quadros finais exibidos, não a base. Medição antiga sem a marca não é final. */
+export interface Measure { at: number; secs: number; text: string; mako?: boolean }
 const KEY = "decky-sage-measure2"; // as medições antigas tinham FPS médio errado
 
 const all = (): Record<string, Measure> => {
@@ -52,12 +54,25 @@ export const fgAccount = (a: Answers, m: Measure | null): string => {
   const n = m ? parseMeasure(m.text) : null;
   const base = n?.avg ?? 0;
   if (a.fg === "external") {
+    if (m?.mako) {
+      return `Frame generation: EXTERNAL (Lossless Scaling/MAKO/OptiScaler, outside the game); the in-game frame generation is OFF on purpose and must stay off: NEVER suggest enabling the game's own frame generation. `
+        + (base ? `This capture was prepared through MAKO, so the MangoHud log already counts the FINAL displayed frames after the external frame generation (the same FPS Steam shows), NOT the base: plugin-computed account: final FPS in log ${base} fps, target ${a.fps} fps; judge the target directly by the log, never double it and never judge a minimum base for frame generation from it (the real base is unknown). `
+          : `No measurement yet; target ${a.fps} fps. `);
+    }
     const total = a.fgTotal && a.fgTotal > 0 ? a.fgTotal : 0;
     return `Frame generation: EXTERNAL (Lossless Scaling/MAKO/OptiScaler, outside the game); the in-game frame generation is OFF on purpose and must stay off: NEVER suggest enabling the game's own frame generation. `
       + (base ? `The MangoHud log measures only the base FPS before the external frame generation, and the external generator may hold/limit that base, so the base in the log is NOT the game's free capacity and NOT the final FPS: never judge a minimum base for frame generation from this log alone. Plugin-computed account: base in log ${base} fps, `
         + (total ? `final total reported by the user ${total} fps, target ${a.fps} fps; judge the target by the final total, not by the base. `
           : `final total unknown (estimated about ${base * 2} fps at 2x, estimate only), target ${a.fps} fps; do not declare the target met or missed from the base alone. `)
         : `No base measurement yet; target ${a.fps} fps. `);
+  }
+  if (m?.mako) {
+    // Via MAKO o log já é o FPS final exibido (mesmo número da Steam): nunca dobrar nem tratar como base.
+    return (a.fg === "native"
+      ? `Frame generation: the game's own (native), already on. `
+      : `Frame generation: none reported by the user. `)
+      + (base ? `This capture was prepared through MAKO, so the MangoHud log already counts the FINAL displayed frames: plugin-computed account: final FPS in log ${base} fps, target ${a.fps} fps; judge the target directly by the log, never double it and never judge a minimum base for frame generation from it (the real base is unknown). `
+        : `No measurement yet; target ${a.fps} fps. `);
   }
   if (a.fg === "native") {
     return `Frame generation: the game's own (native), already on. Plugin-computed account: target ${a.fps} fps needs about ${Math.round(a.fps / 2)} fps base at 2x`
@@ -256,10 +271,11 @@ export const verdictMeasure = (m: Measure | null, target: number, a?: Answers): 
   const hot = temp >= 95 || /thermal.*(throttling|95)/i.test(n.bottleneck);
   const heatWarn = !hot && temp >= 90;
   const blocking = /VRAM|power limit/i.test(n.bottleneck);
-  // FG externo: o log mede a base (que o gerador pode segurar); a meta vale pelo FPS final informado.
-  // Sem total informado, não conclui nem julga só pela base limitada.
+  // FG externo fora do MAKO: o log mede a base (que o gerador pode segurar); a meta vale pelo FPS
+  // final informado e, sem total, não conclui só pela base. Via MAKO o log já é o FPS final
+  // exibido (média e 1% low finais): julga direto pelo log, sem dobrar nem exigir total.
   let avg = n.avg, low1 = n.low1;
-  if (a?.fg === "external") {
+  if (a?.fg === "external" && !m?.mako) {
     const total = a.fgTotal && a.fgTotal > 0 ? a.fgTotal : 0;
     if (!total) {
       const base = { avg, low1, headroom: 0, hot, heatWarn, temp: Math.round(temp), bottleneck: n.bottleneck };

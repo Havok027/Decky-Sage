@@ -172,3 +172,48 @@ test("migração do fg antigo na sessão guardada", () => {
   saveSession("301", { at: 1, answers: { ...a, fg: false }, thumbs: ["data:x"], config: [], perf: [] });
   assert.strictEqual(loadSession("301").answers.fg, "none");
 });
+
+test("via MAKO o log já é o FPS final: julga direto, sem dobrar nem exigir total", () => {
+  const { fgAccount, verdictMeasure } = mod.exports;
+  const mk = (avg, low) => ({ at: 1, secs: 60, mako: true,
+    text: `FPS (MangoHud log): avg ${avg}, 1% low ${low}, 0.1% low 40\nCPU temp C: avg 82.0\nGPU temp C: avg 80.0\n- Dominant bottleneck: none found` });
+  const ext = { ...a, fg: "external", fgTotal: 0 };
+  // log 56, meta 60: julgado direto pelo log (não unknown, não dobra para 112);
+  // 56 fica abaixo da tolerância vigente (95% de 60 = 57), como qualquer log comum
+  const v = verdictMeasure(mk(56, 50), 60, ext);
+  assert.strictEqual(v.kind, "below");
+  assert.strictEqual(verdictMeasure(mk(58, 50), 60, ext).kind, "tolerance");
+  assert.strictEqual(v.avg, 56);
+  assert.strictEqual(v.low1, 50);
+  // log 70, meta 60: folga pelo log
+  const h = verdictMeasure(mk(70, 62), 60, ext);
+  assert.strictEqual(h.kind, "headroom");
+  assert.strictEqual(h.headroom, 17);
+  // conta para a IA: final no log, base desconhecida, nunca FG nativo
+  const acc = fgAccount(ext, mk(56, 50));
+  assert.match(acc, /FINAL displayed frames/);
+  assert.match(acc, /final FPS in log 56 fps, target 60 fps/);
+  assert.match(acc, /never double it/);
+  assert.match(acc, /NEVER suggest enabling the game's own frame generation/);
+  // FG Não/Nativo via MAKO: log final exibido, sem dobrar
+  assert.match(fgAccount({ ...a, fg: "native" }, mk(56, 50)), /FINAL displayed frames/);
+  assert.doesNotMatch(fgAccount({ ...a, fg: "native" }, mk(56, 50)), /doubling gives/);
+  assert.match(fgAccount(a, mk(56, 50)), /FINAL displayed frames/);
+  // fora do MAKO com externo: sem total = unknown, com total usa o total (0.4.36)
+  const base = { ...mk(22, 17), mako: false };
+  assert.strictEqual(verdictMeasure(base, 60, ext).kind, "unknown");
+  assert.strictEqual(verdictMeasure(base, 60, { ...ext, fgTotal: 62 }).avg, 62);
+  // medição antiga sem marca não vira final retroativamente
+  const old = { at: 1, secs: 60, text: mk(56, 50).text };
+  assert.strictEqual(verdictMeasure(old, 60, ext).kind, "unknown");
+});
+
+test("campo FPS total some no modo MAKO nos dois formulários", () => {
+  for (const f of ["Questionnaire.tsx", "Performance.tsx"]) {
+    const src = fs.readFileSync(path.join(__dirname, "..", "src", f), "utf8");
+    assert.match(src, /launchHasMako\(appid\)/, f);
+    assert.match(src, /a\.fg === "external" && !mako/, f);
+  }
+  const chat = fs.readFileSync(path.join(__dirname, "..", "src", "useChat.ts"), "utf8");
+  assert.strictEqual(chat.split("mako: await launchHasMako(appid)").length - 1, 3); // marca na captura, nos 3 fluxos
+});
