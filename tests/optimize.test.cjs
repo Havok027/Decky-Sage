@@ -322,6 +322,27 @@ test("trava nada-a-mudar: abaixo da tolerância pede de novo e avisa", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "src", "useChat.ts"), "utf8");
   assert.match(src, /mustChange: verdictMeasure\(measured, a\.fps, a\)\.kind === "below"/);
   assert.match(src, /mustChange: !!measured && verdictMeasure\(measured, a\.fps, a\)\.kind === "below"/);
-  assert.match(src, /previous reply proposed NO change/);
+  assert.match(src, /retryExtra\(out\.extra \?\? "", replyText\)/);
   assert.match(src, /sessNoProposal/);
+});
+
+test("reenvio longo: ordem de correção e log sobrevivem ao corte de 8000", () => {
+  const { retryExtra, bottleneckRequest } = mod.exports;
+  const m = { at: 1, secs: 300, final: true,
+    text: "FPS (gamescope final displayed frames): avg 47, 1% low 24, 0.1% low 18\nGPU load %: avg 99\n- Dominant bottleneck: GPU (avg load 99%)" };
+  const session = "Saved session filler. ".repeat(600); // histórico gigante empurrava log/formato para fora do corte
+  const flows = [
+    settingsRequest("Miles Morales", "Legion Go S", { ...a, fg: "external", fsr: true }, true, m, l, session),
+    bottleneckRequest("Miles Morales", "Legion Go S", "low FPS", { ...a, fg: "external", fsr: true }, m, session, l),
+  ];
+  for (const extra of flows) {
+    assert.ok(extra.length > 8000, "pedido precisa passar do corte para o teste valer");
+    assert.ok(extra.indexOf("avg 47") < extra.indexOf("Saved session filler"), "log antes da sessão");
+    assert.ok(extra.indexOf("avg 47") < 8000, "log dentro do corte");
+    const again = retryExtra(extra, "Nada a mudar: mantenha como está.");
+    assert.ok(again.startsWith("[Correction retry."), "ordem no começo, não no fim");
+    assert.match(again.slice(0, 8000), /previous reply proposed NO change \("Nada a mudar/);
+    assert.match(again.slice(0, 8000), /avg 47/); // log presente após o corte simples
+    assert.match(again, /"Ajustar: <parameter>"/); // formato segue no pedido (backend guarda o fim)
+  }
 });

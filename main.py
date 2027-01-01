@@ -71,6 +71,18 @@ def hist_n(cfg: Dict[str, Any], prov: Any) -> int:
     return max(0, min(HIST_MAX, n))
 
 
+def trim_extra(extra: str, limit: int = 8000) -> str:
+    """Corta o contexto sem comer o crítico: guarda o começo (ordem de correção, regras e log da
+    medição, que o frontend põe primeiro) e o fim (formato da resposta). Só o meio — histórico da
+    sessão — sai. Limite igual ao de antes: não gasta mais tokens, só corta no lugar certo."""
+    if len(extra) <= limit:
+        return extra
+    marker = "\n[...middle of the request trimmed to save tokens; start and end kept...]\n"
+    room = limit - len(marker)
+    head = room * 2 // 3
+    return extra[:head] + marker + extra[-(room - head):]
+
+
 def compact_history(history: List[Dict[str, Any]], budget: int = 3500, n: int = HIST_MAX) -> str:
     """Resumo único do chat do jogo para a API: poucas linhas curtas e só o último contexto de medições. O chat
     continua inteiro na tela; só o que vai para a IA é enxuto (menos tokens por pergunta)."""
@@ -568,7 +580,7 @@ class Plugin:
             block = await self._metrics.sample(max(1, min(int(metrics), 600)), lambda: gen != GEN["n"], int(target or 0))
             if block is None:
                 return {"error": "CANCELLED"}
-            extra = f"[{extra[:2500]}\nMeasured on the device while the user played:\n{block}\n{PERF_TAIL}]"
+            extra = f"[{trim_extra(extra, 2500)}\nMeasured on the device while the user played:\n{block}\n{PERF_TAIL}]"
         chats = self._chats()
         history = chats.get(chat, [])
         contents: List[Dict[str, Any]] = []  # o histórico vai resumido dentro da própria pergunta
@@ -577,10 +589,10 @@ class Plugin:
         if clip:
             parts.append({"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(clip).decode()}})
         directive, tokens = STYLES.get(cfg.get("style", "normal"), ("", 1024))
-        if extra.startswith(("[Settings request.", "[Bottleneck request.")):
+        if any(tag in extra[:600] for tag in ("[Settings request.", "[Bottleneck request.", "[Correction retry.")):
             directive, tokens = "", 2048  # a lista completa não pode ser cortada pelo estilo "curto"
         if extra:
-            parts.insert(0, {"text": extra[:8000]})
+            parts.insert(0, {"text": trim_extra(extra)})
         if directive:
             parts.insert(0, {"text": directive})
         if proton and self._metrics:
@@ -739,7 +751,7 @@ class Plugin:
             if len(kept) > 1:
                 sent["thumbs"] = kept
         if extra:
-            sent["ctx"] = extra[:6000]
+            sent["ctx"] = trim_extra(extra, 6000)
         chats = self._chats()  # relê: a resposta demora e o arquivo pode ter mudado
         history = chats.get(chat, [])
         history += [{"role": "user", "text": question, **sent},

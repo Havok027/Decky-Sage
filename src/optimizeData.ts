@@ -229,15 +229,29 @@ export const cleanOptReply = (text: string, l: Labels, fg: Answers["fg"], sessio
 export const hasAdjustBlock = (text: string, l: Pick<Labels, "adjust">): boolean =>
   text.split("\n").some((line) => line.trim().startsWith(`${l.adjust}:`));
 
+/** Reenvio da trava nada-a-mudar: a ordem de correção vai no COMEÇO do extra, citando a resposta
+ * anterior. No fim ela caía fora do corte de tamanho do backend e a IA respondia genérico só
+ * pelas fotos, sem log nem formato. O pedido original (log e formato) segue inteiro depois. */
+export const retryExtra = (extra: string, previous = ""): string => {
+  const prev = previous.replace(/\s+/g, " ").trim().slice(0, 300);
+  return `[Correction retry. Your previous reply proposed NO change${prev ? ` ("${prev}")` : ""}, `
+    + "but the plugin measurement is BELOW tolerance, so concluding is not allowed. This is a correction "
+    + "of that reply, not a new request: reply again in the exact same format as the original request "
+    + "below, with at least one mandatory reduction block aimed at stability/1% low. Do not write that "
+    + "nothing must change. The original request, its measurement log and its reply format follow and "
+    + `still apply in full.]\n${extra}`;
+};
+
 export const settingsRequest = (game: string, dev: string, a: Answers, shot: boolean, m: Measure | null, l: Labels, session = ""): string => {
   return `[Settings request. Game: ${game}. Device: ${dev}. Game render resolution: ${a.res}. Target FPS: ${a.fps}. `
     + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m)
     + `FSR 4 mod: ${a.fsr ? "yes, enabled by the user" : "no"}. Priority: ${PRIORITY[a.prio]}. `
     + "Do NOT default everything to Low: use Low only for a heavy option when the priority or the target requires it. "
-    + (session ? session : "Ignore settings recommended earlier in this chat. ")
+    // Log antes do histórico da sessão: crítico primeiro, para o corte de tamanho nunca comer a medição.
     + (m
       ? `Measured on this device on ${new Date(m.at).toISOString().slice(0, 10)}, playing ${m.secs} s with the settings used then (initial loading/shader window already discarded; aggregates only, no raw log): the plugin already decided the target was not met with tolerance, so list a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; never suggest a change just because FPS is above or below the target, and put anything else as optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. Base every change on the aggregates and the Dominant bottleneck line; the frame generation base/total, when present, is an estimate from frametime patterns.\n${m.text}\n`
       : "No performance measurement is available. ")
+    + (session ? session : "Ignore settings recommended earlier in this chat. ")
     + (shot
       ? "The attached screenshots are the game's settings screen (assume they show what was measured). Compare each visible option with your recommendation and list ONLY those whose value must change, using the on-screen names. Never list an option that stays the same. If a current value is unreadable, do not guess it: omit that option. "
       : "")
@@ -467,8 +481,9 @@ export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure
 export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, l: Labels, db = ""): string => {
   return `[Bottleneck request. Game: ${game}. Device: ${dev}. Reported problem: ${symptom}. `
     + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m)
-    + (session ? `${session}` : "The attached screenshots are the game's settings screens: use them ONLY to know which options exist and their current values. ")
+    // Log antes do histórico da sessão: crítico primeiro, para o corte de tamanho nunca comer a medição.
     + `Measured on this device just now, playing ${m.secs} s (initial loading/shader window already discarded; aggregates only, no raw log):\n${m.text}\n`
+    + (session ? `${session}` : "The attached screenshots are the game's settings screens: use them ONLY to know which options exist and their current values. ")
     + "Use the plugin's Findings and the Dominant bottleneck line; never contradict them. List a change as mandatory ONLY if its expected gain is relevant (about 5% or more FPS) or it fixes the dominant bottleneck or temperature; if no bottleneck was found, say so and offer only optional improvements, clearly marked optional. Temperature rule: 90-94 C with stable FPS is acceptable; cooling down by lowering a setting or TDP is OPTIONAL only, never mandatory. 95 C or more, or FPS falling from heat (throttling), must be reduced. "
     + "Reply ONLY in this plain format, in the reply language, no introduction or generic warnings:\n"
     + "<one short line: the dominant bottleneck and what the measurement shows>\n"

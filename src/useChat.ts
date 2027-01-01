@@ -3,7 +3,7 @@ import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { ask, cancelAsk, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, shotFull, pinShots, unpinShots, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
 import { setPanelCheck, stopMeasureTimer } from "./measureTimer";
-import { bottleneckRequest, cleanOptReply, clearSession, compareMeasures, hasAdjustBlock, loadMeasure, loadSession, logSummary, MAX_ROUNDS, measureIsFinal, qualityRequest, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
+import { bottleneckRequest, cleanOptReply, clearSession, compareMeasures, hasAdjustBlock, loadMeasure, loadSession, logSummary, MAX_ROUNDS, measureIsFinal, qualityRequest, retryExtra, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
 import type { Measure, OptSession, SessionRun } from "./optimizeData";
 import { captureLog, measureSecs, newCapture, NO_FPS, skipWarmup, sleep } from "./capture";
 import { protonInfo } from "./protondb";
@@ -304,8 +304,9 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<string> => {
     let replyText = out.clean ? out.clean(r.text ?? "") : (r.text ?? ""); // conferida antes de mostrar e salvar
     if (out.mustChange && !hasAdjustBlock(replyText, optLabels())) {
       // Abaixo da tolerância "nada a mudar" não conclui: pede de novo uma vez, exigindo redução.
+      // A ordem vai no começo do extra (retryExtra): no fim ela caía fora do corte do backend.
       const again = await ask(out.question, chatGame(), hasAudio, shot, last?.thumb ?? "", last?.photo ?? "", state.spoiler,
-        (out.extra ?? "") + " [Retry: your previous reply proposed NO change, but the plugin measurement is BELOW tolerance, so concluding is not allowed. Reply again in the exact same format with at least one mandatory reduction block aimed at stability/1% low. Do not write that nothing must change.]",
+        retryExtra(out.extra ?? "", replyText),
         out.metrics ?? 0, lang(), chatAppId(), !!out.proton, activeChat, out.target ?? 0, out.shots.slice(0, -1).map((x) => [x.photo, x.thumb]), viewing()).catch(() => null);
       if (id !== run) return "";
       if (again && !again.error) replyText = out.clean ? out.clean(again.text ?? "") : (again.text ?? "");
