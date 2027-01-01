@@ -10,8 +10,11 @@ from openai_compat import dead_until, error_code  # noqa: F401
 BASE = "https://openrouter.ai/api/v1"
 FREE = "openrouter/free"  # roteador que sorteia um modelo grátis: imprevisível, fica por último
 STATIC = ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free",
-          "nvidia/nemotron-3-nano-omni:free"]  # grátis com print, do melhor para o pior (o omni é o reserva leve)
-TEXT = ["nvidia/nemotron-3-ultra:free", "z-ai/glm-5.3:free"]  # grátis, só texto: builds, logs e transcrições
+          "particle-ai/particle-1:free",
+          "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"]  # grátis com print, do melhor para o pior (o omni é o reserva leve)
+TEXT = ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free"]  # grátis, só texto: builds, logs e transcrições
+RENAMED = {"nvidia/nemotron-3-nano-omni:free": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+           "nvidia/nemotron-3-ultra:free": "nvidia/nemotron-3-ultra-550b-a55b:free"}  # slugs que saíram do catálogo: modelo salvo antigo cai no sucessor
 WANTED = ("deepseek", "kimi")  # famílias pedidas: entram sozinhas se a API listar uma variante `:free`
 DEFAULT_MODEL = STATIC[0]
 MODELS = ([(m, "best" if i == 0 else "fast") for i, m in enumerate(STATIC)] + [(m, "text") for m in TEXT]
@@ -67,6 +70,7 @@ def queue(pref: str, image: bool = False) -> List[str]:
             CACHE["at"] = time.time() - 6 * 3600 + 300  # falhou: usa a lista fixa e tenta em 5 min
     seen = ranked(CACHE["ids"]) or list(STATIC)
     rest = seen if image else seen[:1] + texts() + seen[1:]
+    pref = RENAMED.get(pref, pref)  # modelo salvo de slug morto: usa o sucessor, sem quebrar
     if pref == FREE:  # escolha manual do usuário: vale primeiro
         return [FREE, *rest[:4]]
     first = [pref] if sees_images(pref) or not image else []

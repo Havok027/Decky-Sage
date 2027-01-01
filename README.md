@@ -63,8 +63,9 @@ No **+** das Configurações, adicione OpenRouter, Groq e OrcaRouter (chave digi
 | Gemini | gemini-2.5-flash, 2.5-flash-lite | ✅ | ✅ | ✅ | 🕘 antigos |
 | OpenRouter | nvidia/nemotron-3.5-super-vl:free (padrão) | ❌ | ✅ | ✅ | grátis |
 | OpenRouter | google/gemma-4-31b-it:free, gemma-4-26b-a4b-it:free | ❌ | ✅ | ✅ | grátis |
-| OpenRouter | nvidia/nemotron-3-nano-omni:free | ❌ | ✅ | ✅ | grátis, reserva multimodal leve |
-| OpenRouter | nvidia/nemotron-3-ultra:free | ❌ | ❌ | ✅ | 📝 grátis, raciocínio em várias etapas (builds, logs, transcrições) |
+| OpenRouter | particle-ai/particle-1:free | ❌ | ✅ | ✅ | grátis |
+| OpenRouter | nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free | ❌ | ✅ | ✅ | grátis, reserva multimodal leve |
+| OpenRouter | nvidia/nemotron-3-ultra-550b-a55b:free | ❌ | ❌ | ✅ | 📝 grátis, raciocínio em várias etapas (builds, logs, transcrições) |
 | OpenRouter | z-ai/glm-5.3:free | ❌ | ❌ | ✅ | 📝 grátis, texto com contexto acima de 1M |
 | OpenRouter | DeepSeek e Kimi `:free` listados pela API (ex.: variantes grátis só de texto ou com visão) | ❌ | conforme a API | ✅ | grátis; entram sozinhos se o OpenRouter listar uma variante `:free` |
 | OrcaRouter | deepseek/deepseek-v4.1-flash-1214-free, deepseek-v4.1-flash-free | ❌ | ✅ | ✅ | grátis, DeepSeek V4.1 Flash com visão nativa; cota pequena |
@@ -82,12 +83,12 @@ No **+** das Configurações, adicione OpenRouter, Groq e OrcaRouter (chave digi
 
 **Pergunta com print (visão)**
 1. Gemini: 3.8-flash → 3.7-flash → 3.6-flash → 3.5-flash → 3.5-flash-lite → 3.1-flash-lite → 2.5-flash → 2.5-flash-lite
-2. OpenRouter: nemotron-3.5-super-vl → gemma-4-31b → gemma-4-26b → nemotron-3-nano-omni → outros `:free` com visão da API → openrouter/free
+2. OpenRouter: nemotron-3.5-super-vl → gemma-4-31b → gemma-4-26b → particle-1 → nemotron-3-nano-omni-30b-a3b-reasoning → outros `:free` com visão da API → openrouter/free
 3. OrcaRouter: deepseek-v4.1-flash-1214-free → deepseek-v4.1-flash-free
 
 **Pergunta só de texto**
 1. Gemini (mesma ordem acima)
-2. OpenRouter: nemotron-3.5-super-vl → nemotron-3-ultra → glm-5.3 → DeepSeek/Kimi `:free` da API (se houver) → gemma-4-31b → gemma-4-26b → openrouter/free
+2. OpenRouter: nemotron-3.5-super-vl → glm-5.3 → nemotron-3-ultra-550b-a55b → DeepSeek/Kimi `:free` da API (se houver) → gemma-4-31b → gemma-4-26b → openrouter/free
 3. Groq: gpt-oss-120b → gpt-oss-20b → qwen3.8-27b
 4. OrcaRouter: deepseek-v4.1-flash-1214-free → deepseek-v4.1-flash-free → glm-5.3-flash-free
 
@@ -103,8 +104,8 @@ O OrcaRouter fica por último de propósito: no plano grátis de quem nunca pago
 |---|---|
 | **Áudio** | Só o **Gemini** recebe o áudio bruto (de gemini-3.8-flash até gemini-2.5-flash-lite). |
 | **Áudio sem Gemini** (sem chave ou sem cota) | O **Whisper** (`whisper-large-v3-turbo`, Groq) transcreve, e o texto segue para os modelos de texto/visão (Groq, OpenRouter). Precisa da chave da Groq ativa. |
-| **Print** | Só modelos com visão: Gemini, nemotron-3.5-super-vl, gemma, nemotron-3-nano-omni e outros `:free` com visão da API. Os modelos só de texto são pulados. |
-| **Texto** | Todos: Gemini, OpenRouter (inclusive nemotron-3-ultra, glm-5.3 e DeepSeek/Kimi grátis, se listados) e Groq. |
+| **Print** | Só modelos com visão: Gemini, nemotron-3.5-super-vl, gemma, particle-1, nemotron-3-nano-omni-30b-a3b-reasoning e outros `:free` com visão da API. Os modelos só de texto são pulados. |
+| **Texto** | Todos: Gemini, OpenRouter (inclusive glm-5.3, nemotron-3-ultra-550b-a55b e DeepSeek/Kimi grátis, se listados) e Groq. |
 
 Regra fixa: **áudio bruto nunca é enviado a modelo sem suporte nativo a áudio** (OpenRouter, incluindo DeepSeek e Kimi, e os modelos de texto da Groq). Eles só recebem a transcrição em texto, e uma proteção em `openai_compat.py` descarta qualquer áudio que chegasse a essas IAs. Com a troca automática desligada e sem Gemini selecionado, o áudio também passa pelo Whisper.
 

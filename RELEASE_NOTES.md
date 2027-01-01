@@ -1,5 +1,6 @@
-# Decky-Sage 0.4.44
+# Decky-Sage 0.4.45
 
-- Correção do reenvio quando a IA responde "Nada a mudar" abaixo da tolerância: a ordem de correção agora vai no começo do pedido, citando a resposta anterior. Antes ela ia no fim e caía fora do corte de tamanho, e a IA respondia genérico só pelas fotos, sem o log da medição nem o formato.
-- Log da medição antes do histórico da sessão nos pedidos de configurações e de gargalo: o crítico vem primeiro.
-- Corte de tamanho do pedido guarda começo e fim (regras, log e formato da resposta) e só remove o meio. Mesmo limite de antes, sem gastar mais tokens.
+- Fallback do OpenRouter atualizado pelo catálogo atual de modelos grátis: dois modelos da lista antiga saíram do catálogo e foram trocados pelos sucessores (Nemotron 3 Nano Omni 30B A3B Reasoning, com print, e Nemotron 3 Ultra 550B, só texto). Quem tinha um deles salvo cai no sucessor sozinho, sem quebrar.
+- Novo modelo grátis com print na fila: Particle-1, depois dos Gemma 4 e antes do Nano Omni.
+- Ordem com print: Nemotron 3.5 Super VL → Gemma 4 31B → Gemma 4 26B → Particle-1 → Nano Omni → outros grátis com visão da API → roteador grátis por último.
+- Ordem só de texto: GLM 5.3 antes do Nemotron 3 Ultra. Gemini segue primeiro no geral, com print, áudio e busca.

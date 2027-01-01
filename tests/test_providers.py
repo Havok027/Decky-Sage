@@ -65,7 +65,8 @@ class ProviderTest(unittest.TestCase):
 
         o.CACHE.update(at=9e12, ids=["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free"], text=[])
         text, shot = o.queue(o.DEFAULT_MODEL), o.queue(o.DEFAULT_MODEL, image=True)
-        self.assertIn("nvidia/nemotron-3-ultra:free", text)
+        self.assertIn("nvidia/nemotron-3-ultra-550b-a55b:free", text)
+        self.assertLess(text.index("z-ai/glm-5.3:free"), text.index("nvidia/nemotron-3-ultra-550b-a55b:free"))  # texto: GLM antes do Ultra
         self.assertIn("z-ai/glm-5.3:free", text)
         for m in o.TEXT:
             self.assertNotIn(m, shot)  # print: só modelos com visão
@@ -73,7 +74,17 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(o.queue("z-ai/glm-5.3:free")[0], "z-ai/glm-5.3:free")
         every = [m for m, _ in o.options()] + [m for m, _ in o.MODELS]
         self.assertTrue(all(m.endswith(":free") or m == o.FREE for m in every))  # nada pago
-        self.assertIn("nvidia/nemotron-3-nano-omni:free", [m for m, _ in o.MODELS])
+        self.assertIn("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", [m for m, _ in o.MODELS])
+        self.assertEqual(o.STATIC, ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free",
+                                    "google/gemma-4-26b-a4b-it:free", "particle-ai/particle-1:free",
+                                    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"])  # ordem com print
+        self.assertTrue(o.sees_images("particle-ai/particle-1:free"))
+        self.assertTrue(o.sees_images("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"))
+        # modelo salvo de slug morto cai no sucessor, sem quebrar
+        self.assertEqual(o.queue("nvidia/nemotron-3-nano-omni:free", image=True)[0],
+                         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
+        self.assertEqual(o.queue("nvidia/nemotron-3-ultra:free")[0], "nvidia/nemotron-3-ultra-550b-a55b:free")
+        self.assertNotIn("nvidia/nemotron-3-ultra:free", o.queue("nvidia/nemotron-3-ultra:free"))
         o.CACHE.update(at=0.0, ids=[], text=[])
 
     def test_openrouter_free_deepseek_kimi(self):
