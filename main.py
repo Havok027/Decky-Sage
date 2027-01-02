@@ -184,6 +184,9 @@ class Plugin:
         block = await self._metrics.sample(max(1, min(int(seconds), 600)), lambda: mine != self._measure_gen, int(target or 0), appid=str(appid or ""))
         return block or ""
 
+    async def measure_fps(self) -> int:
+        return int(getattr(self._metrics, "live_fps", 0) or 0)
+
     async def cancel_measure(self) -> None:
         self._measure_gen = getattr(self, "_measure_gen", 0) + 1  # a medição em curso vê e para o filho
 

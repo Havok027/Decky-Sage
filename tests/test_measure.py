@@ -77,3 +77,21 @@ class LowPorTrechos(unittest.TestCase):
         ft = [16.7] * 27000 + [33.3] * 900  # 5 min a 60, trecho final a 30
         text = Metrics._fps_text((Metrics._rates(ft), ft))
         self.assertIn("1% low 30", text)
+
+class BaseEstimada(unittest.TestCase):
+    def test_fixed_30_para_60(self):
+        ft = [30.0, 3.3] * 900
+        self.assertEqual(Metrics._base_estimate(ft), 30)
+
+    def test_partitioned_40_mais_20(self):
+        # 40 real + 20 gerados colados = 60 final, nao metade
+        ft = []
+        for k in range(400):
+            ft.append(23.5 if k % 2 == 0 else 25.0)
+            if k % 2 == 0:
+                ft.append(1.5)
+        self.assertEqual(Metrics._base_estimate(ft), 40)
+
+    def test_pacing_uniforme_sem_chute(self):
+        self.assertIsNone(Metrics._base_estimate([16.7] * 1800))
+        self.assertIsNone(Metrics._base_estimate([25.0] * 1200))

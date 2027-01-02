@@ -33,3 +33,4 @@ export const setEnabled = callable<[id: string, on: boolean], void>("set_enabled
 export const moveProvider = callable<[id: string, delta: number], void>("move_provider");
 export const measure = callable<[seconds: number, target: number, appid: string], string>("measure");
 export const cancelMeasure = callable<[], void>("cancel_measure");
+export const measureFps = callable<[], number>("measure_fps");

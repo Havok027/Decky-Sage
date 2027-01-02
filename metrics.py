@@ -221,6 +221,7 @@ class Metrics:
         self._gpu = ""
         self._hw: Dict[str, List[str]] = {}
         self._bat = ""
+        self.live_fps = 0  # FPS final atual durante a medição, para o cronômetro na tela
 
     def _discover(self) -> None:
         if self._found:
@@ -329,8 +330,27 @@ class Metrics:
         return out
 
     @staticmethod
-
-    @staticmethod
+    def _base_estimate(ft: List[float]) -> Optional[int]:
+        """Base real estimada pelo padrão de frametime com FG: quadro gerado colado no real cria
+        intervalo curto (bem abaixo da mediana); base = quadros finais menos os gerados curtos.
+        MAKO gera assíncrono: sem aglomerado curto claro (pacing uniforme), retorna None, sem chute.
+        40 real + 20 gerados = 60 final; dividir por 2 só valeria no Fixed 2x."""
+        if len(ft) < 60:
+            return None
+        s = sorted(ft)
+        median = s[len(s) // 2]
+        if median <= 0:
+            return None
+        short = sum(1 for x in ft if x < median * 0.35)
+        frac = short / len(ft)
+        if not 0.15 <= frac <= 0.6:
+            return None
+        total = sum(ft) / 1000.0
+        base = (len(ft) - short) / total if total else 0
+        final = len(ft) / total if total else 0
+        if base < 15 or base >= final * 0.92:
+            return None
+        return round(base)
 
     @staticmethod
     def _fps_text(data: Optional[Tuple[List[float], List[float]]]) -> str:
@@ -348,8 +368,10 @@ class Metrics:
         variance = sum((x - mean_ft) ** 2 for x in ft) / len(ft)
         median = fts[len(fts) // 2]
         peaks = sum(1 for x in ft if x > 2 * median and x > 25)
+        base = Metrics._base_estimate(ft)
         return (f"FPS (gamescope final displayed frames): avg {1000 * len(ft) / sum(ft):.0f}, 1% low {low:.0f}, 0.1% low {low01:.0f}, "
-                f"min {min(fps):.0f}, max {max(fps):.0f}; frametime avg {mean_ft:.1f} ms, variance {variance:.1f} ms^2 "
+                + (f"estimated real base ~{base} fps (frametime pattern, estimate only), " if base else "")
+                + f"min {min(fps):.0f}, max {max(fps):.0f}; frametime avg {mean_ft:.1f} ms, variance {variance:.1f} ms^2 "
                 f"(std {math.sqrt(variance):.1f} ms), stutter peaks {peaks}; first third avg {sum(fps[:third]) / third:.0f} -> last third "
                 f"{sum(fps[-third:]) / third:.0f} ({len(fps)} frames)")
 
@@ -515,9 +537,14 @@ class Metrics:
         prev = await asyncio.to_thread(_stat)
         series: Dict[str, List[float]] = {}
         frames = _GamescopeFrames(str(appid or ""), drop)
+        self.live_fps = 0
+        prev_frames = 0
         try:
             for _ in range(seconds):
                 await asyncio.sleep(1)
+                # FPS atual do último segundo (quadros finais novos); cronômetro mostra menor embaixo
+                self.live_fps = max(0, len(frames.ft) - prev_frames)
+                prev_frames = len(frames.ft)
                 if cancelled():
                     return None
                 snap = await asyncio.to_thread(self._once, prev)
@@ -526,6 +553,7 @@ class Metrics:
                     if val is not None:
                         series.setdefault(key, []).append(val)
         finally:
+            self.live_fps = 0
             await asyncio.to_thread(frames.stop)  # mata o grupo do filho também no cancelamento
         if drop:
             series = {k: v[drop:] for k, v in series.items() if len(v) > drop}

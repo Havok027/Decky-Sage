@@ -402,3 +402,17 @@ test("resultado da medição em uma linha para o chat", () => {
   assert.strictEqual(measureResultLine(text, "gargalo"), "FPS 59 · 1% low 43 · GPU 97% · 76 °C · gargalo: GPU");
   assert.strictEqual(measureResultLine("sem fps", "gargalo"), "");
 });
+
+test("0.4.49 base estimada: veredito, linha e regra FG", () => {
+  const { verdictMeasure, measureResultLine, fgBaseRule } = mod.exports;
+  const text = "FPS (gamescope final displayed frames): avg 60, 1% low 58, 0.1% low 50, estimated real base ~38 fps (frametime pattern, estimate only)\n- Dominant bottleneck: GPU (avg load 88%)";
+  const m = { at: 0, secs: 60, text, final: true };
+  const a = { res: "1200p", fps: 60, prio: "qual", fg: "external", fsr: true, up: "fsr" };
+  assert.strictEqual(verdictMeasure(m, 60, a).kind, "below"); // meta final com base 38 nao conclui calado
+  assert.match(measureResultLine(text, "gargalo"), /FPS 60 · base ~38 · 1% low 58/);
+  assert.match(fgBaseRule(a, m), /below the 40 fps base/);
+  assert.match(fgBaseRule(a, m), /40 fps native target with VRR/);
+  const ok = { ...m, text: text.replace("~38", "~42") };
+  assert.strictEqual(verdictMeasure(ok, 60, a).kind, "met");
+  assert.match(fgBaseRule(a, ok), /KEEPING/);
+});

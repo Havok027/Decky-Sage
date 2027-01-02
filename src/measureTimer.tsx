@@ -1,6 +1,7 @@
 import * as deckyUi from "@decky/ui";
 import { Router } from "@decky/ui";
 import { Component, useEffect, useState, type ReactNode } from "react";
+import { measureFps } from "./api";
 import { t } from "./i18n";
 
 /** Timer da medição por cima do jogo, na camada global da Steam UI.
@@ -179,6 +180,7 @@ const fmt = (left: number) => `${String(Math.floor(left / 60)).padStart(2, "0")}
 /** Componente global: pequeno no canto superior esquerdo, sem input, some ao fim/cancelar/sair. */
 export function MeasureTimer() {
   const [tick, setTick] = useState(0);
+  const [fps, setFps] = useState(0);
   useEffect(() => {
     const fn = () => setTick((n) => n + 1);
     listeners.add(fn);
@@ -188,7 +190,12 @@ export function MeasureTimer() {
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => setTick((n) => n + 1), 500);
-    return () => clearInterval(timer);
+    // FPS atual do backend (último segundo), texto menor embaixo do cronômetro
+    let alive = true;
+    const poll = () => { void measureFps().then((v) => { if (alive) setFps(Number(v) || 0); }).catch(() => {}); };
+    poll();
+    const fpsTimer = setInterval(poll, 1000);
+    return () => { alive = false; clearInterval(timer); clearInterval(fpsTimer); };
   }, [active]);
   if (!active) return null;
   const now = Date.now();
@@ -218,6 +225,7 @@ export function MeasureTimer() {
         fontVariantNumeric: "tabular-nums", lineHeight: 1.2,
       }}>
         {done ? t("capMeasured") : `Sage ${fmt(Math.max(left, 0))}`}
+        {!done && fps > 0 && <div style={{ fontSize: 20, textAlign: "center" }}>FPS {fps}</div>}
       </div>
     </>
   );

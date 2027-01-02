@@ -62,7 +62,7 @@ export const measureResultLine = (text: string, bottleneckLabel: string): string
   const kind = n.bottleneck.startsWith("GPU") ? "GPU" : n.bottleneck.startsWith("CPU") ? "CPU"
     : n.bottleneck.startsWith("VRAM") ? "VRAM" : n.bottleneck.startsWith("thermal") ? "🌡"
     : n.bottleneck.startsWith("power") ? "⚡" : "";
-  return [`FPS ${n.avg}`, `1% low ${n.low1}`,
+  return [`FPS ${n.avg}`, ...(n.baseEst ? [`base ~${n.baseEst}`] : []), `1% low ${n.low1}`,
     ...(gpu ? [`GPU ${Math.round(gpu)}%`] : []),
     ...(temp ? [`${Math.round(temp)} °C`] : []),
     ...(kind ? [`${bottleneckLabel}: ${kind}`] : [])].join(" · ");
@@ -78,6 +78,20 @@ export const shotMeta = (count: number, m: Measure | null): string => {
     `Screenshot ${i + 1} of ${n}: settings screen; ${summary}.`).join("\n") + "\n";
 };
 
+
+/** Regra manter/remover FG com base estimada: nome do jogo já vai no pedido, IA julga gênero+números. */
+export const fgBaseRule = (a: Answers, m: Measure | null): string => {
+  const n = m ? parseMeasure(m.text) : null;
+  const base = n?.baseEst ?? 0;
+  if (a.fg !== "none" && base) {
+    return base >= 40
+      ? `Estimated real base ~${base} fps with final ${n!.avg} fps: frame generation is paying off (smooth motion, good response); recommend KEEPING it. `
+      : `Estimated real base ~${base} fps with final ${n!.avg} fps: below the 40 fps base where frame generation responds well, so latency follows the base, not the final. Judge by this game's pace (name above): slow camera/no aiming, keeping FG can still be valid, say so; fast game, suggest removing FG for a 40 fps native target with VRR, or lowering ONE heavy option to push the base to 40+ (e.g. base 38 -> 40). Never treat the final FPS as real. `;
+  }
+  if (a.fg === "none" && n && n.avg >= 38 && n.avg < a.fps)
+    return `No frame generation and measured ${n.avg} fps: if this game is not fast-aiming, optionally suggest MAKO Partitioned (real FPS fixed, generates only the missing frames) to reach ${a.fps} fps; base 40+ responds well. `;
+  return "";
+};
 
 /** Conta pronta do FG para a IA não inventar: base do log, total informado/estimado e meta. */
 export const fgAccount = (a: Answers, m: Measure | null): string => {
@@ -272,7 +286,7 @@ export const retryExtra = (extra: string, previous = ""): string => {
 
 export const settingsRequest = (game: string, dev: string, a: Answers, shot: boolean, m: Measure | null, l: Labels, session = "", detail = ""): string => {
   return `[Settings request. Game: ${game}. Device: ${dev}. Game render resolution: ${a.res}. Target FPS: ${a.fps}. `
-    + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m) + detailRule(detail)
+    + fgAccount(a, m) + fgBaseRule(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m) + detailRule(detail)
     + `FSR 4 mod: ${a.fsr ? "yes, enabled by the user" : "no"}. Priority: ${PRIORITY[a.prio]}. `
     + "Do NOT default everything to Low: use Low only for a heavy option when the priority or the target requires it. "
     // Log antes do histórico da sessão: crítico primeiro, para o corte de tamanho nunca comer a medição.
@@ -350,7 +364,7 @@ export const expireSession = (appid: string): boolean => {
 export const sessionMismatch = (s: OptSession | null, a: Answers): boolean =>
   !!s && (s.answers.res !== a.res || s.answers.fps !== a.fps || s.answers.prio !== a.prio || s.answers.fg !== a.fg);
 
-export interface MeasureNums { avg: number; low1: number; low01: number; cpuTemp: number; gpuTemp: number; bottleneck: string }
+export interface MeasureNums { avg: number; low1: number; low01: number; cpuTemp: number; gpuTemp: number; bottleneck: string; baseEst?: number }
 export const parseMeasure = (text: string): MeasureNums | null => {
   const fps = text.match(/avg (\d+), 1% low (\d+), 0\.1% low (\d+)/);
   if (!fps) return null;
@@ -359,6 +373,7 @@ export const parseMeasure = (text: string): MeasureNums | null => {
     avg: Number(fps[1]), low1: Number(fps[2]), low01: Number(fps[3]),
     cpuTemp: temp("CPU"), gpuTemp: temp("GPU"),
     bottleneck: text.match(/Dominant bottleneck: ([^\n]+)/)?.[1] ?? "",
+    baseEst: Number(text.match(/estimated real base ~(\d+) fps/)?.[1] ?? 0) || undefined,
   };
 };
 const delta = (label: string, before: number, after: number, unit: string) =>
@@ -420,9 +435,12 @@ export const verdictMeasure = (m: Measure | null, target: number, a?: Answers): 
     avg = total;
     low1 = Math.min(total, Math.round(n.low1 * (total / Math.max(1, n.avg)))); // 1% low final estimado pela mesma razão
   }
+  // Com FG e base estimada abaixo de 40: meta no final não conclui calado (1% low final esconde
+  // a base caindo); vira abaixo para a IA avisar/sugerir, mesmo com média e low finais na meta.
+  const baseLow = a?.fg !== undefined && a.fg !== "none" && !!n.baseEst && n.baseEst < 40;
   const headroom = Math.round((avg / target - 1) * 100);
   const base = { avg, low1, headroom, hot, heatWarn, temp: Math.round(temp), bottleneck: n.bottleneck };
-  if (hot || blocking) return { ...base, kind: "below" };
+  if (hot || blocking || baseLow) return { ...base, kind: "below" };
   if (!heatWarn && avg >= target * 1.15 && low1 >= target) return { ...base, kind: "headroom" };
   if (avg >= target && low1 >= target * 0.85) return { ...base, kind: "met" };
   // Qualidade visual (objetivo de gráfico): média na meta + 1% low >= 70% já conclui
@@ -506,7 +524,7 @@ const antiFlip = (s: OptSession): string => {
 /** Pedido de melhoria gráfica: só a pedido do usuário, folga como orçamento, no máximo 2 itens. */
 export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure, headroom: number, session: string, l: ChangeLabels): string =>
   `[Graphics improvement request, explicitly asked by the user because the game already meets its target. Game: ${game}. Device: ${dev}. `
-  + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + `Measured headroom budget: about ${headroom}% FPS above the target; spend at most that budget and keep the 1% low at or above the target. `
+  + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + fgBaseRule(a, m) + stabilityAccount(a, m) + promiseRule + `Measured headroom budget: about ${headroom}% FPS above the target; spend at most that budget and keep the 1% low at or above the target. `
   + (session ? `${session}` : "The attached screenshots are the saved settings screens: use them ONLY to know which options exist and their current values. ")
   + `Measured on this device just now, playing ${m.secs} s (aggregates only, no raw log):\n${m.text}\n`
   + "Suggest ONLY 1 or 2 improvements with the highest visual impact that fit the headroom budget. Never list an option that stays the same, and never lower anything in this request. "
@@ -517,7 +535,7 @@ export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure
 /** Pedido da sessão de gargalo: a foto guardada serve só para a IA saber as opções a alterar. */
 export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, l: Labels, db = "", detail = ""): string => {
   return `[Bottleneck request. Game: ${game}. Device: ${dev}. Reported problem: ${symptom}. `
-    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m) + detailRule(detail)
+    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + fgBaseRule(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m) + detailRule(detail)
     // Log antes do histórico da sessão: crítico primeiro, para o corte de tamanho nunca comer a medição.
     + `Measured on this device just now, playing ${m.secs} s (initial loading/shader window already discarded; aggregates only, no raw log):\n${m.text}\n`
     + (session ? `${session}` : "The attached screenshots are the game's settings screens: use them ONLY to know which options exist and their current values. ")

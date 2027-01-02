@@ -1,4 +1,5 @@
-# Decky-Sage 0.4.48
+# Decky-Sage 0.4.49
 
-- Correção na captura de fotos novas (quando resolução, FPS alvo, prioridade ou fonte do FG mudam): o botão Enviar fica travado até tirar pelo menos um print novo. Tocar nele sem print não reseta mais o processo, e as fotos antigas não aparecem mais nessa tela para não confundir com as novas — contador e miniaturas mostram só os prints recém-tirados. Cancelar continua saindo sem perder o formulário.
-- Correção na pergunta "Você ajustou só o que foi pedido da última vez?": o botão "Sim, só isso" já nascia marcado e o clique não fazia nada. Agora ele confirma e segue o fluxo usando a foto e o log da sessão; se resolução, meta, prioridade ou fonte do FG mudaram, ele leva para a captura de fotos novas em vez de travar. "Ajustei outras coisas" e "Reiniciar captura" seguem exigindo fotos novas.
+- Base real estimada pelo padrão de frametime quando há frame generation (ex.: 40 real + 20 gerados = 60 final), mostrada no resultado da medição; sem padrão claro, nenhum número é inventado.
+- Com base estimada abaixo de 40, a meta no FPS final não conclui em silêncio: a IA avisa o custo de latência e sugere manter ou remover o FG conforme o ritmo do jogo, ou baixar uma opção pesada para a base passar de 40.
+- Cronômetro na tela mostra o FPS atual em texto menor embaixo do tempo.
