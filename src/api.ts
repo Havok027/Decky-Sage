@@ -15,6 +15,7 @@ export const setModel = callable<[model: string], void>("set_model");
 export const testKey = callable<[], string>("test_key");
 export const startAudio = callable<[], string>("start_audio");
 export const stopAudio = callable<[], number>("stop_audio");
+export const transcribeAudio = callable<[], string>("transcribe_audio");
 export const dropAudio = callable<[], void>("cancel_audio");
 export const takeShot = callable<[], boolean>("take_shot");
 export const discardShot = callable<[], void>("discard_shot");

@@ -3,7 +3,7 @@ import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { ask, cancelAsk, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, shotFull, pinShots, unpinShots, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
 import { setPanelCheck, stopMeasureTimer } from "./measureTimer";
-import { bottleneckRequest, cleanOptReply, clearSession, compareMeasures, hasAdjustBlock, loadMeasure, loadSession, logSummary, MAX_ROUNDS, measureIsFinal, qualityRequest, retryExtra, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
+import { bottleneckRequest, cleanOptReply, clearSession, compareMeasures, hasAdjustBlock, expireSession, loadMeasure, loadSession, logSummary, MAX_ROUNDS, measureIsFinal, qualityRequest, retryExtra, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
 import type { Measure, OptSession, SessionRun } from "./optimizeData";
 import { captureLog, measureSecs, newCapture, NO_FPS, skipWarmup, sleep } from "./capture";
 import { protonInfo } from "./protondb";
@@ -23,7 +23,7 @@ function loadSpoiler(): boolean {
 /** Estado único do chat, compartilhado entre o menu rápido e a tela cheia. */
 export const MAX_SHOTS = 4;
 interface Shot { thumb: string; photo: string }
-let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string; measure?: boolean; verify?: boolean; mismatch?: boolean } | null, capture: "" as "" | "warmup" | "measure" };
+let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string; measure?: boolean; verify?: boolean; mismatch?: boolean; detail?: string } | null, failedOpt: false, capture: "" as "" | "warmup" | "measure" };
 const subscribers = new Set<() => void>();
 const update = (patch: Partial<typeof state>) => {
   state = { ...state, ...patch };
@@ -55,8 +55,20 @@ const syncChat = () => {
   syncing = true;
   void loadChat().catch(() => {}).finally(() => { syncing = false; });
 };
+let liveApp = ""; // jogo visto aberto nesta carga do plugin: print/log de antes não valem
+const expirePending = (appid: string) => {
+  if (!appid) return;
+  if (expireSession(appid)) void unpinShots(appid).catch(() => {});
+  if (failed && failed.appid === appid) { failed = null; update({ failedOpt: false }); }
+};
 const pollGame = () => {
   const game = runningGame();
+  const appid = game ? runningAppId() : "";
+  if (appid !== liveApp) { // fechou, trocou ou reabriu: print e log pendentes expiram, histórico fica
+    if (liveApp) expirePending(liveApp);
+    if (appid) expirePending(appid);
+    liveApp = appid;
+  }
   if (game !== state.game) update({ game, ...(game ? { view: null } : { quick: false }) });
   syncChat();
 };
@@ -258,10 +270,13 @@ export const listen = async (key: number) => {
   if (!ok) notify("PLAY");
 };
 
-interface Outgoing { question: string; audio: number; shots: Shot[]; extra?: string; metrics?: number; proton?: boolean; target?: number; clean?: (text: string) => string; mustChange?: boolean }
+interface Outgoing { question: string; audio: number; shots: Shot[]; extra?: string; metrics?: number; proton?: boolean; target?: number; clean?: (text: string) => string; mustChange?: boolean;
+  /** Fluxo de otimização já com print+log: erro da IA reenvia os mesmos dados, nunca pede de novo. */
+  opt?: boolean; appid?: string; onDone?: (reply: string) => void }
 
 let run = 0;
 let retry: { out: Outgoing; keepDraft: boolean } | null = null;
+let failed: { out: Outgoing; keepDraft: boolean; appid: string } | null = null; // print+log salvos aguardando Tentar de novo
 let undo: (() => void) | null = null;
 
 /** Envia já limpando o campo (o texto não fica na tela); se falhar ou for parado, devolve tudo ao usuário. */
@@ -287,10 +302,25 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<string> => {
     ...(shot ? { shots: out.shots, waitMsg: card } : {}),
   });
   undo = restore;
+  const askOnce = () => ask(out.question, chatGame(), hasAudio, shot, last?.thumb ?? "", last?.photo ?? "", state.spoiler, out.extra ?? "", out.metrics ?? 0, lang(), chatAppId(), !!out.proton, activeChat, out.target ?? 0, out.shots.slice(0, -1).map((s) => [s.photo, s.thumb]), viewing());
+  // Cota: o backend já trocou modelo/provedor na fila; espera curta e reenvia print+log salvos.
+  // Erro inesperado: idem. Nunca pede print ou medição de novo por erro da IA.
+  const RETRYABLE = ["EXHAUSTED", "QUOTA", "MODEL", "BUSY", "TIMEOUT", "NET", "ERR", "EMPTY"];
   try {
-    const r = await ask(out.question, chatGame(), hasAudio, shot, last?.thumb ?? "", last?.photo ?? "", state.spoiler, out.extra ?? "", out.metrics ?? 0, lang(), chatAppId(), !!out.proton, activeChat, out.target ?? 0, out.shots.slice(0, -1).map((s) => [s.photo, s.thumb]), viewing());
+    let r = await askOnce();
+    for (let attempt = 0; out.opt && r.error && RETRYABLE.includes(r.error) && attempt < 1 && id === run; attempt++) {
+      await new Promise((res) => setTimeout(res, r.error === "NET" || r.error === "ERR" ? 3000 : 5000));
+      if (id !== run) return "";
+      r = await askOnce();
+    }
     if (id !== run) return ""; // parado pelo usuário
     if (r.error) {
+      if (out.opt && RETRYABLE.includes(r.error)) { // tudo falhou: dados salvos, botão Tentar de novo
+        failed = { out, keepDraft, appid: out.appid ?? runningAppId() };
+        update({ failedOpt: true, exhausted: r.error === "EXHAUSTED" ? (r.who ?? "") : state.exhausted });
+        notify(r.error === "EXHAUSTED" ? "retryHint" : r.error, r.code);
+        return "";
+      }
       if (r.ai) setAiName(r.ai);
       if (r.error === "EXHAUSTED") update({ exhausted: r.who ?? "" });
       else if (r.error !== "CANCELLED") notify(r.error, r.code);
@@ -321,6 +351,8 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<string> => {
       quota: "",
     });
     retry = null;
+    failed = null; update({ failedOpt: false });
+    out.onDone?.(replyText);
     if (r.notice) notify(r.notice);
     if (!anyPanelVisible()) { // painel fechado: avisa que a resposta chegou (antes do return, senão nunca dispara)
       const text = replyText.replace(/\s+/g, " ").trim();
@@ -330,7 +362,8 @@ const submit = async (out: Outgoing, keepDraft = false): Promise<string> => {
   } catch {
     if (id !== run) return "";
     notify("ERR");
-    restore();
+    if (out.opt) { failed = { out, keepDraft, appid: out.appid ?? runningAppId() }; update({ failedOpt: true }); }
+    else restore();
     return "";
   } finally {
     if (id === run) {
@@ -348,6 +381,18 @@ export const chooseModel = async (id: string) => {
   const again = retry;
   retry = null;
   if (again) await submit(again.out, again.keepDraft);
+};
+
+/** Tentar de novo após erro da IA: reenvia print+log salvos, sem medir nem recapturar. */
+export const retryFailed = async () => {
+  const again = failed;
+  if (!again || state.pending) return;
+  failed = null; update({ failedOpt: false, exhausted: "" });
+  await submit(again.out, again.keepDraft);
+};
+export const cancelFailed = () => {
+  const again = failed;
+  failed = null; update({ failedOpt: false, exhausted: "", ...(again ? { shots: again.out.shots } : {}) });
 };
 
 export const stopAsk = async () => {
@@ -440,7 +485,7 @@ const storeSession = (appid: string, a: Answers, shots: Shot[], origin: "config"
   const thumbs = shots.map((x) => x.thumb).filter(Boolean);
   if (!appid || !thumbs.length) return;
   const old = loadSession(appid);
-  const fresh = !old || sessionMismatch(old, a) || thumbs.join() !== old.thumbs.join(); // foto/alvo novos: histórico antigo não vale
+  const fresh = !old || sessionMismatch(old, a); // print novo (sessão nova do jogo) mantém o histórico
   const session: OptSession = {
     at: fresh ? Date.now() : old.at, answers: a, thumbs,
     config: fresh ? [] : old.config, perf: fresh ? [] : old.perf,
@@ -494,7 +539,7 @@ export const improveGraphics = async () => {
   if (state.pending || state.shooting || state.recording || state.capture) return;
   const appid = runningAppId();
   const session = loadSession(appid);
-  if (!session?.done) return;
+  if (!session?.done || !session.thumbs.length) return; // print expirou: capture de novo antes
   const rounds = roundsOf(session);
   if (rounds.quality >= MAX_ROUNDS) { notify("sessLimitToast"); return; }
   const shots = await savedShots(session);
@@ -519,16 +564,16 @@ export const improveGraphics = async () => {
     sessionContext(session, "config", true, compareMeasures(session.done.measure, measured), changeLabels()), changeLabels());
   const line = `✨ ${t("sessImproveAsk", { game: state.game, pct: String(v.headroom) })} · 📷`;
   let repeatOnly = false;
-  const reply = await submit({ question: line, audio: 0, shots, extra, proton: false, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
-  if (reply && repeatOnly) { concludeLocal(appid, a, shots, "config", measured, session.done.measure, "repeat"); return; } // só repetição: conclui sem ajuste novo, sem salvar rodada
-  if (reply) {
-    const cur = loadSession(appid) ?? session;
-    saveSession(appid, { ...cur, phase: "quality", rounds: { ...rounds, quality: rounds.quality + 1 }, qualityLast: reply });
-  }
+  await submit({ question: line, audio: 0, shots, extra, proton: false, opt: true, appid, clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; },
+    onDone: (reply) => {
+      if (repeatOnly) { concludeLocal(appid, a, shots, "config", measured, session.done!.measure, "repeat"); return; }
+      const cur = loadSession(appid) ?? session;
+      saveSession(appid, { ...cur, phase: "quality", rounds: { ...rounds, quality: rounds.quality + 1 }, qualityLast: reply });
+    } }, true);
 };
 
 /** Gargalo: mede pelo gamescope, reenvia a foto guardada e a IA só informa o que alterar. */
-export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adjustedOnly = true) => {
+export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adjustedOnly = true, detail = "") => {
   if (state.pending || state.shooting || state.recording || state.capture) return;
   const appid = runningAppId();
   const session = loadSession(appid);
@@ -563,22 +608,24 @@ export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adj
     saveSession(appid, { ...session, phase: "target", rounds: { ...rounds, target: rounds.target + 1 } });
   }
   const sessionText = session?.perf.length ? sessionContext(session, "perf", adjustedOnly, compareMeasures(before, measured), changeLabels()) : "";
-  const extra = bottleneckRequest(game, dev, SYMPTOM[sym], a, measured, sessionText, optLabels(), db);
+  const extra = bottleneckRequest(game, dev, SYMPTOM[sym], a, measured, sessionText, optLabels(), db, detail);
   let repeatOnly = false;
-  const reply = await submit({ question: line, audio: 0, shots, extra, proton: true, target: a.fps, mustChange: verdictMeasure(measured, a.fps, a).kind === "below", clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
-  if (reply && repeatOnly) { concludeLocal(appid, a, shots, "perf", measured, before, "repeat"); return; } // só repetição: conclui sem ajuste novo, sem salvar rodada
-  if (reply) storeSession(appid, a, shots, "perf", { at: Date.now(), asked: line, reply, measure: measured, symptom: sym });
+  await submit({ question: line, audio: 0, shots, extra, proton: true, target: a.fps, opt: true, appid, mustChange: verdictMeasure(measured, a.fps, a).kind === "below", clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; },
+    onDone: (reply) => {
+      if (repeatOnly) { concludeLocal(appid, a, shots, "perf", measured, before, "repeat"); return; }
+      storeSession(appid, a, shots, "perf", { at: Date.now(), asked: line, reply, measure: measured, symptom: sym });
+    } }, true);
 };
 
 
 /** Questionário respondido: fica no chat enquanto o usuário junta os prints (vale sempre, mesmo com "Vários prints" desligado). */
-export const queueSettings = (a: Answers) => {
+export const queueSettings = (a: Answers, detail = "") => {
   if (state.capture) return;
   const session = viewing() ? null : loadSession(runningAppId());
   const mismatch = sessionMismatch(session, a);
-  const verify = (!!session?.config.length || session?.phase === "quality") && !mismatch; // 2ª vez: pergunta se ajustou só o pedido
+  const verify = (!!session?.config.length || session?.phase === "quality") && !mismatch && !!session?.thumbs.length; // sem print da sessão, captura nova (histórico segue) // 2ª vez: pergunta se ajustou só o pedido
   // com jogo aberto a medição pelo gamescope está sempre pronta: sem preparo nem reinício
-  update({ waitShot: { a, chat: chatKey(), verify, mismatch, measure: !viewing() && !!runningAppId() }, quick: false });
+  update({ waitShot: { a, chat: chatKey(), verify, mismatch, detail, measure: !viewing() && !!runningAppId() }, quick: false });
 };
 
 export const cancelSettings = async () => {
@@ -647,8 +694,8 @@ const captureThenAsk = async (wait: Wait, shotsIn: Shot[] = state.shots, adjuste
     }
     if (sessionNow) saveSession(appid, { ...sessionNow, phase: "target", rounds: { ...rounds, target: rounds.target + 1 } });
   }
-  await askSettings(wait.a, true, { shots, adjustedOnly, beforeMeasure: prev });
-  if (state.messages.length === before && !retry) update({ waitShot: wait });
+  await askSettings(wait.a, true, { shots, adjustedOnly, beforeMeasure: prev, detail: wait.detail });
+  if (state.messages.length === before && !retry && !failed) update({ waitShot: wait });
 };
 
 /** Botões do aviso no chat. Se o print ou o envio falhar, o formulário continua guardado. */
@@ -671,7 +718,7 @@ export const verifySettings = async (choice: "only" | "other" | "restart") => {
   if (state.waitShot !== wait || state.capture) return;
   if (!viewing() && runningAppId()) { await captureThenAsk(wait, shots, true); return; }
   const prev = session.config.slice(-1)[0]?.measure ?? null;
-  if (!(await askSettings(wait.a, true, { shots, adjustedOnly: true, beforeMeasure: prev }))) update({ waitShot: wait });
+  if (!(await askSettings(wait.a, true, { shots, adjustedOnly: true, beforeMeasure: prev, detail: wait.detail }))) update({ waitShot: wait });
 };
 
 export const confirmSettings = async (withShot: boolean) => {
@@ -684,12 +731,12 @@ export const confirmSettings = async (withShot: boolean) => {
     return;
   }
   const before = state.messages.length;
-  if (!(await askSettings(wait.a, withShot))) return;
-  if (state.messages.length === before && !retry) update({ waitShot: wait });
+  if (!(await askSettings(wait.a, withShot, { detail: wait.detail }))) return;
+  if (state.messages.length === before && !retry && !failed) update({ waitShot: wait });
 };
 
 /** Envia o questionário: o chat mostra uma linha curta; o Gemini recebe o contexto completo. */
-export const askSettings = async (a: Answers, withShot = false, opts: { shots?: Shot[]; adjustedOnly?: boolean; beforeMeasure?: Measure | null } = {}): Promise<boolean> => {
+export const askSettings = async (a: Answers, withShot = false, opts: { shots?: Shot[]; adjustedOnly?: boolean; beforeMeasure?: Measure | null; detail?: string } = {}): Promise<boolean> => {
   if (state.pending || state.shooting || state.recording) return false;
   const dev = await deviceName();
   const game = state.game;
@@ -708,13 +755,15 @@ export const askSettings = async (a: Answers, withShot = false, opts: { shots?: 
   const sessionText = session && opts.adjustedOnly
     ? sessionContext(session, "config", true, compareMeasures(opts.beforeMeasure ?? null, measured), changeLabels()) : "";
   const line = `⚙️ ${t("q5ask", { game, device: dev })} · ${a.res} · ${a.fps} fps${a.fg !== "none" ? ` · ${t("fg")} (${t(a.fg === "external" ? "fgExternal" : "fgNative")})` : ""}${a.fsr ? " · FSR 4 mod" : ""} · ${t(`p_${a.prio}`)}${shot ? " · 📷" : ""} · ${logSummary(measured, { log: t("logLabel"), noLog: t("noLog") })}`;
-  const extra = settingsRequest(game, dev, a, shot, measured, optLabels(), sessionText)
+  const extra = settingsRequest(game, dev, a, shot, measured, optLabels(), sessionText, opts.detail ?? "")
     + (shot ? shotMeta(mine.length, measured) : ""); // metadados curtos das até 4 capturas
   update({ waitShot: null });
   let repeatOnly = false;
-  const reply = await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true, mustChange: !!measured && verdictMeasure(measured, a.fps, a).kind === "below", clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; } }, true);
-  if (reply && repeatOnly && measured) concludeLocal(appid, a, mine, "config", measured, opts.beforeMeasure ?? null, "repeat"); // só repetição: conclui sem ajuste novo, sem salvar rodada
-  else if (reply && shot) storeSession(appid, a, mine, "config", { at: Date.now(), asked: line, reply, measure: measured });
+  await submit({ question: line, audio: 0, shots: shot ? mine : [], extra, proton: true, opt: !!measured, appid, mustChange: !!measured && verdictMeasure(measured, a.fps, a).kind === "below", clean: (x) => { const c = cleanOptReply(x, optLabels(), a.fg, session && !sessionMismatch(session, a) ? session : null, { target: a.fps, measure: measured }); repeatOnly = hasAdjustBlock(x, optLabels()) && !hasAdjustBlock(c, optLabels()); return c; },
+    onDone: (reply) => {
+      if (repeatOnly && measured) concludeLocal(appid, a, mine, "config", measured, opts.beforeMeasure ?? null, "repeat");
+      else if (shot) storeSession(appid, a, mine, "config", { at: Date.now(), asked: line, reply, measure: measured });
+    } }, true);
   if (auto && !state.pending && state.shots === mine) await removeShot();
   return true;
 };
@@ -723,8 +772,8 @@ export const clearChat = async () => {
   if (state.pending) return;
   cancelCapture();
   await clearHistory(activeChat);
-  update({ exhausted: "", waitShot: null, messages: [], audio: 0, shots: [], waitMsg: null, recording: false, quota: "" });
-  retry = null;
+  update({ exhausted: "", waitShot: null, messages: [], audio: 0, shots: [], waitMsg: null, recording: false, quota: "", failedOpt: false });
+  retry = null; failed = null;
   fulls.clear();
   await Promise.all([discardShot(), dropAudio()].map((p) => p.catch(() => {})));
 };
@@ -734,8 +783,8 @@ export const changeProvider = async (action: "set" | "install" | "uninstall", id
   if (state.pending) await stopAsk();
   if (state.recording || state.audio) await cancelAudio();
   await (action === "set" ? setProvider : action === "install" ? installProvider : uninstallProvider)(id);
-  retry = null;
-  update({ quota: "", exhausted: "" });
+  retry = null; failed = null;
+  update({ quota: "", exhausted: "", failedOpt: false });
   await loadChat();
 };
 

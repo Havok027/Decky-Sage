@@ -76,7 +76,7 @@ test("sessão por jogo guarda foto e histórico; reiniciar apaga; mudança de al
   assert.match(perf, /^\[Bottleneck request\./);
   assert.match(perf, /"Ajustar: <parameter>"/);
   assert.doesNotMatch(perf, /parameter \| before/);
-  assert.match(perf, /saved settings screens/);
+  assert.match(perf, /current settings screens of this game session/);
   clearSession("100");
   assert.strictEqual(loadSession("100"), null);
 });
@@ -345,4 +345,53 @@ test("reenvio longo: ordem de correção e log sobrevivem ao corte de 8000", () 
     assert.match(again.slice(0, 8000), /avg 47/); // log presente após o corte simples
     assert.match(again, /"Ajustar: <parameter>"/); // formato segue no pedido (backend guarda o fim)
   }
+});
+
+test("0.4.46 detalhe extra: regra só do envio, vazio não muda nada", () => {
+  const { detailRule, bottleneckRequest } = mod.exports;
+  assert.strictEqual(detailRule(""), "");
+  assert.strictEqual(detailRule("   "), "");
+  const rule = detailRule("manter sombra no alto");
+  assert.match(rule, /THIS request only/);
+  assert.match(rule, /manter sombra no alto/);
+  assert.match(rule, /do NOT lower that option; compensate/);
+  assert.match(rule, /costs in FPS/);
+  assert.match(detailRule("usar TSR em vez de FSR"), /weigh weight and quality/);
+  const m = { at: 1, secs: 60, final: true, text: "FPS (gamescope final displayed frames): avg 47, 1% low 24, 0.1% low 18" };
+  assert.match(settingsRequest("Jogo", "Dev", a, true, m, l, "", "manter sombra no alto"), /manter sombra no alto/);
+  assert.match(bottleneckRequest("Jogo", "Dev", "low FPS", a, m, "", l, "", "usar TSR"), /usar TSR/);
+  assert.doesNotMatch(settingsRequest("Jogo", "Dev", a, true, m, l), /extra detail/);
+});
+
+test("0.4.46 fechar e reabrir o jogo expira print e log, histórico fica", () => {
+  const store = {};
+  global.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+  const { loadSession, saveSession, expireSession, loadMeasure, saveMeasure } = mod.exports;
+  const run = { at: 1, asked: "q", reply: "Ajustar: Sombras", measure: null };
+  saveSession("700", { at: 1, answers: a, thumbs: ["data:image/jpeg;base64,x"], config: [run], perf: [run],
+    phase: "done", rounds: { target: 2, quality: 1 }, done: { at: 2, kind: "met", headroom: 10, measure: { at: 2, secs: 60, text: "avg 60" } } });
+  saveMeasure("700", { at: 2, secs: 60, text: "avg 60, 1% low 50" });
+  assert.strictEqual(expireSession("700"), true);
+  const s = loadSession("700"); // sem print a sessão continua carregando
+  assert.deepStrictEqual(s.thumbs, []);
+  assert.strictEqual(s.config.length, 1);
+  assert.strictEqual(s.perf.length, 1);
+  assert.strictEqual(s.phase, "done");
+  assert.strictEqual(s.rounds.target, 2);
+  assert.strictEqual(s.done.kind, "met");
+  assert.strictEqual(loadMeasure("700"), null);
+  assert.strictEqual(expireSession("700"), false);
+});
+
+test("0.4.46 erro da IA reenvia print e log salvos, sem pedir de novo", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "useChat.ts"), "utf8");
+  assert.match(src, /RETRYABLE = \["EXHAUSTED", "QUOTA", "MODEL", "BUSY", "TIMEOUT", "NET", "ERR", "EMPTY"\]/);
+  assert.match(src, /out\.opt && r\.error && RETRYABLE\.includes\(r\.error\)/);
+  assert.match(src, /failed = \{ out, keepDraft, appid:/);
+  assert.match(src, /export const retryFailed/);
+  assert.match(src, /opt: true, appid/);
+  assert.match(src, /expirePending\(liveApp\)/);
+  const chat = fs.readFileSync(path.join(__dirname, "..", "src", "ChatList.tsx"), "utf8");
+  assert.match(chat, /retryFailed/);
+  assert.match(chat, /retryHint/);
 });

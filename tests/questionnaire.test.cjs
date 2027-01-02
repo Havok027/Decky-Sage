@@ -11,8 +11,12 @@ const i18n = read("i18n.ts");
 
 test("janela compacta: sem campo FPS total, 6 perguntas em linha", () => {
   // A medição pelo gamescope já dá o FPS final; o campo manual só poluía.
-  assert.doesNotMatch(q, /rFgTotal|TextField/);
-  assert.doesNotMatch(perf, /rFgTotal|TextField/);
+  assert.doesNotMatch(q, /rFgTotal/);
+  assert.doesNotMatch(perf, /rFgTotal/);
+  // 0.4.46: único campo de texto é o detalhe extra opcional, nas duas janelas.
+  assert.strictEqual((q.match(/<TextField/g) || []).length, 1);
+  assert.match(q, /DetailField/);
+  assert.match(perf, /<DetailField/);
   assert.doesNotMatch(i18n, /rFgTotal/);
   // Rótulo e opções na mesma linha nas 6 perguntas.
   assert.strictEqual((q.match(/<Row compact/g) || []).length, 6);

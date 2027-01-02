@@ -1,11 +1,12 @@
-import { Focusable, ModalRoot, showModal } from "@decky/ui";
+import { Focusable, ModalRoot, showModal, TextField } from "@decky/ui";
 import { useState } from "react";
 import { t } from "./i18n";
 import { loadMeasure, loadSession } from "./optimizeData";
 import { TIME_KEY } from "./capture";
 import { type Answers, DEFAULT_ANSWERS, fgSource, type FgSource } from "./types";
 import { GButton, MsgThumb, Skin } from "./ui";
-import { deviceName, queueSettings, runningAppId, runningGame, useChat } from "./useChat";
+import { deviceName, notify, queueSettings, runningAppId, runningGame, useChat } from "./useChat";
+import { dropAudio, startAudio, stopAudio, transcribeAudio } from "./api";
 
 const horizontal = { "flow-children": "horizontal" } as any;
 
@@ -41,6 +42,38 @@ export function Row<T extends string | number | boolean>({ label, value, options
   );
 }
 
+/** Detalhe extra opcional: texto aberto ou áudio transcrito para conferir antes de enviar.
+ * Vazio = fluxo normal. Vale só neste envio. */
+export function DetailField({ value, onChange, onBusy }: { value: string; onChange: (v: string) => void; onBusy?: (busy: boolean) => void }) {
+  const [rec, setRec] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const set = (b: boolean) => { setBusy(b); onBusy?.(b); };
+  const toggle = async () => {
+    if (busy) return;
+    if (!rec) {
+      const error = await startAudio().catch(() => "MIC|");
+      if (error) { notify("MIC"); return; }
+      setRec(true); onBusy?.(true);
+      return;
+    }
+    setRec(false); set(true);
+    try {
+      const seconds = await stopAudio();
+      const text = seconds > 0 ? await transcribeAudio().catch(() => "") : "";
+      if (text) onChange((value ? `${value} ${text}` : text).slice(0, 500));
+      else { await dropAudio().catch(() => {}); notify("detailFail"); }
+    } catch { notify("detailFail"); }
+    set(false);
+  };
+  return (
+    <div className="px-qz-row">
+      <TextField label={t("detail")} value={value} placeholder={t("detailHint")}
+        onChange={(e) => onChange(e.target.value.slice(0, 500))} />
+      <GButton disabled={busy} onClick={() => void toggle()}>{busy ? t("detailBusy") : rec ? t("detailStop") : t("detailAudio")}</GButton>
+    </div>
+  );
+}
+
 const TIMES = [20, 60, 180, 300, 600];
 const savedSecs = (): number => { try { const n = Number(localStorage.getItem(TIME_KEY)); return TIMES.includes(n) ? n : 300; } catch { return 300; } };
 
@@ -48,6 +81,8 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
   const appid = runningAppId();
   const [a, setA] = useState<Answers>(() => loadAnswers(appid));
   const [secs, setSecs] = useState(savedSecs);
+  const [detail, setDetail] = useState("");
+  const [detailBusy, setDetailBusy] = useState(false);
   const { pending, shots } = useChat();
   const attached = shots.filter((x) => x.photo);
   const thumbs = attached.length ? attached.map((x) => x.thumb) : loadSession(appid)?.thumbs ?? [];
@@ -69,9 +104,10 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
         <Row compact label={t("rTime")} value={secs} onPick={setSecs}
           options={TIMES.map((s): [number, string] => [s, s < 60 ? `${s} s` : `${s / 60} min`])} />
         {!!thumbs.length && <div className="px-shots">{thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}</div>}
+        <DetailField value={detail} onChange={setDetail} onBusy={setDetailBusy} />
         <div className="px-hint">{loadMeasure(appid) ? t("hasMeasure") : t("noMeasure")} · {t("shotHelps")}</div>
         <div className="px-qz-row">
-          <GButton on disabled={!!pending} onClick={() => { saveAnswers(a, appid); try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ } queueSettings(a); closeModal?.(); }}>{t("send")}</GButton>
+          <GButton on disabled={!!pending || detailBusy} onClick={() => { saveAnswers(a, appid); try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ } queueSettings(a, detail.trim()); closeModal?.(); }}>{t("send")}</GButton>
         </div>
       </Skin>
     </ModalRoot>

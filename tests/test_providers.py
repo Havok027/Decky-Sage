@@ -129,6 +129,22 @@ class ProviderTest(unittest.TestCase):
         self.assertFalse(any("inlineData" in p for p in parts))
         self.assertFalse(asyncio.run(plugin._transcribe({"installed": []}, b"x", [])))  # sem Groq: não transcreve
 
+    def test_transcribe_detail_audio(self):
+        # Detalhe extra por voz: transcreve a gravação atual e devolve o texto p/ conferir no campo.
+        main = load_main()
+        plugin = main.Plugin()
+        class Rec:
+            pcm = b"x"
+            def wav(self): return b"wav"
+            async def cancel(self): self.pcm = b""
+        plugin._recorder = Rec()
+        groq = main.providers.PROVIDERS["groq"].module
+        groq.transcribe = lambda key, wav, timeout=30: "manter sombra no alto"
+        plugin._load = lambda path, default: {"installed": ["groq"], "groq": {"key": "q"}}
+        self.assertEqual(asyncio.run(plugin.transcribe_audio()), "manter sombra no alto")
+        self.assertEqual(plugin._recorder.pcm, b"")  # gravação consumida
+        self.assertEqual(asyncio.run(plugin.transcribe_audio()), "")  # sem gravação: vazio, sem erro
+
     def test_orcarouter(self):
         load_main()
         import json

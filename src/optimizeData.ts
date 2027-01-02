@@ -15,6 +15,19 @@ export const loadMeasure = (appid: string): Measure | null => all()[appid] ?? nu
 export const saveMeasure = (appid: string, m: Measure) => {
   try { localStorage.setItem(KEY, JSON.stringify({ ...all(), [appid]: m })); } catch { /* sem armazenamento */ }
 };
+/** Log vale só na sessão atual do jogo: fechar e reabrir expira a medição pendente. */
+export const clearMeasure = (appid: string) => {
+  if (!appid) return;
+  const rest = all(); delete rest[appid];
+  try { localStorage.setItem(KEY, JSON.stringify(rest)); } catch { /* sem armazenamento */ }
+};
+
+/** Detalhe extra do usuário (texto ou áudio transcrito): regra só deste envio, nunca salva.
+ * Vazio = fluxo normal. Manter algo = compensar nas outras; trocar = avaliar peso/qualidade. */
+export const detailRule = (detail = ""): string => {
+  const text = detail.replace(/\s+/g, " ").trim().slice(0, 500);
+  return text ? `User's extra detail for THIS request only (not a saved rule): "${text}". Obey it as a constraint on this answer: if it asks to keep an option at a value (e.g. shadows High), do NOT lower that option; compensate on other options to reach the target, and if the target cannot be reached while obeying it, say plainly in the reading line what it costs in FPS. If it asks to swap one thing for another (e.g. TSR instead of FSR), weigh weight and quality against the measurement, target and priority: apply the swap if it pays, otherwise explain in one line why not and keep the plan. All other rules above still apply. ` : "";
+};
 
 export const PRIORITY: Record<Answers["prio"], string> = {
   bat: "battery life: start from Low/Medium and keep textures at Medium or higher",
@@ -242,9 +255,9 @@ export const retryExtra = (extra: string, previous = ""): string => {
     + `still apply in full.]\n${extra}`;
 };
 
-export const settingsRequest = (game: string, dev: string, a: Answers, shot: boolean, m: Measure | null, l: Labels, session = ""): string => {
+export const settingsRequest = (game: string, dev: string, a: Answers, shot: boolean, m: Measure | null, l: Labels, session = "", detail = ""): string => {
   return `[Settings request. Game: ${game}. Device: ${dev}. Game render resolution: ${a.res}. Target FPS: ${a.fps}. `
-    + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m)
+    + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m) + detailRule(detail)
     + `FSR 4 mod: ${a.fsr ? "yes, enabled by the user" : "no"}. Priority: ${PRIORITY[a.prio]}. `
     + "Do NOT default everything to Low: use Low only for a heavy option when the priority or the target requires it. "
     // Log antes do histórico da sessão: crítico primeiro, para o corte de tamanho nunca comer a medição.
@@ -292,9 +305,9 @@ const allSessions = (): Record<string, OptSession> => {
 };
 export const loadSession = (appid: string): OptSession | null => {
   const s = appid ? allSessions()[appid] : null;
-  if (!s || !Array.isArray(s.thumbs) || !s.thumbs.length) return null;
+  if (!s || !s.answers) return null; // sem print (expirado ao fechar o jogo) o histórico continua valendo
   const fg = (s.answers as any)?.fg; // migração do sim/não antigo guardado na sessão
-  return { ...s, answers: { ...s.answers, fg: fg === "external" || fg === "native" ? fg : fg === true ? "native" : "none" } };
+  return { ...s, thumbs: Array.isArray(s.thumbs) ? s.thumbs : [], config: s.config ?? [], perf: s.perf ?? [], answers: { ...s.answers, fg: fg === "external" || fg === "native" ? fg : fg === true ? "native" : "none" } };
 };
 export const saveSession = (appid: string, s: OptSession) => {
   if (!appid) return;
@@ -308,6 +321,15 @@ export const clearSession = (appid: string) => {
   const all = allSessions();
   delete all[appid];
   try { localStorage.setItem(SESSION_KEY, JSON.stringify(all)); } catch { /* sem armazenamento */ }
+};
+/** Fechou e reabriu o jogo: expira só print e log pendentes (opções sempre recentes);
+ * histórico de rodadas, ajustes testados e concluído ficam. Retorna true se havia print. */
+export const expireSession = (appid: string): boolean => {
+  clearMeasure(appid);
+  const s = loadSession(appid);
+  if (!s || !s.thumbs.length) return false;
+  saveSession(appid, { ...s, thumbs: [] });
+  return true;
 };
 /** Mudou resolução, FPS alvo, prioridade ou fonte do FG: a foto e a comparação antigas não valem mais. */
 export const sessionMismatch = (s: OptSession | null, a: Answers): boolean =>
@@ -345,7 +367,7 @@ export const sessionContext = (s: OptSession, origin: "config" | "perf", adjuste
   const last = runs[runs.length - 1];
   if (!last) return "";
   return `Saved ${origin === "config" ? "settings" : "bottleneck"} session for this game from ${new Date(s.at).toISOString().slice(0, 10)}: `
-    + `the attached screenshots are the saved settings screens (the user did not recapture them). `
+    + `the attached screenshots are the current settings screens of this game session. `
     + (adjustedOnly
       ? "The user confirms they changed ONLY what was asked last time and nothing else; the screenshots may still show the old values, so trust the previous recommendation below for the current values. "
       : "")
@@ -478,9 +500,9 @@ export const qualityRequest = (game: string, dev: string, a: Answers, m: Measure
   + `<at most 2 blocks, one per improved option, exactly as:\n${changeBlock(l, "before", "reason, short, visual impact")}\nuse the on-screen names from the screenshots>]`;
 
 /** Pedido da sessão de gargalo: a foto guardada serve só para a IA saber as opções a alterar. */
-export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, l: Labels, db = ""): string => {
+export const bottleneckRequest = (game: string, dev: string, symptom: string, a: Answers, m: Measure, session: string, l: Labels, db = "", detail = ""): string => {
   return `[Bottleneck request. Game: ${game}. Device: ${dev}. Reported problem: ${symptom}. `
-    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m)
+    + `Setup: render resolution ${a.res}, TARGET FPS ${a.fps}, upscaler ${a.up}, priority ${PRIORITY[a.prio]}. ` + fgAccount(a, m) + stabilityAccount(a, m) + promiseRule + weightRule(a, m) + detailRule(detail)
     // Log antes do histórico da sessão: crítico primeiro, para o corte de tamanho nunca comer a medição.
     + `Measured on this device just now, playing ${m.secs} s (initial loading/shader window already discarded; aggregates only, no raw log):\n${m.text}\n`
     + (session ? `${session}` : "The attached screenshots are the game's settings screens: use them ONLY to know which options exist and their current values. ")

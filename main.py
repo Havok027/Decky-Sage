@@ -307,6 +307,34 @@ class Plugin:
             decky.logger.warning(f"Reprodução: {err}")
             return False
 
+    async def transcribe_audio(self) -> str:
+        """Detalhe extra por voz: transcreve a gravação atual para o usuário conferir no campo.
+        Whisper (Groq) se houver; senão o Gemini ouve e devolve só o texto. Vazio se falhar."""
+        clip = self._recorder.wav() if self._recorder and self._recorder.pcm else b""
+        if not clip:
+            return ""
+        cfg = self._load(self._cfg(), {})
+        try:
+            if "groq" in ready(cfg):
+                prov = providers.PROVIDERS["groq"]
+                text = await asyncio.wait_for(asyncio.to_thread(prov.module.transcribe, providers.settings(cfg, prov)["key"], clip, 30), 35)
+            elif "google" in ready(cfg):
+                prov = providers.PROVIDERS["google"]
+                parts = [{"text": "Transcribe this voice message verbatim, in its original language. Reply with the transcription only, nothing else."},
+                         {"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(clip).decode()}}]
+                reply = await asyncio.wait_for(asyncio.to_thread(
+                    prov.module.call, providers.settings(cfg, prov)["key"], providers.model_of(cfg, prov),
+                    [{"role": "user", "parts": parts}], False, 512, "", 30), 35)
+                text = reply.get("text") or ""
+            else:
+                return ""
+        except Exception as err:
+            decky.logger.warning(f"Transcrição do detalhe: {err!r}")
+            return ""
+        finally:
+            await self.cancel_audio()
+        return str(text).strip()[:500]
+
     async def cancel_audio(self) -> None:
         if self._recorder:
             await self._recorder.cancel()

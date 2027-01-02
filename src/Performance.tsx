@@ -1,7 +1,7 @@
 import { ModalRoot, Navigation, showModal } from "@decky/ui";
 import { useState } from "react";
 import { t } from "./i18n";
-import { loadAnswers, Row, saveAnswers } from "./Questionnaire";
+import { DetailField, loadAnswers, Row, saveAnswers } from "./Questionnaire";
 import type { Answers, FgSource } from "./types";
 import { loadSession, sessionMismatch, verdictMeasure } from "./optimizeData";
 import { GButton, MsgThumb, Skin } from "./ui";
@@ -19,6 +19,8 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
   const { pending, shots } = useChat();
   const [session, setSession] = useState(() => loadSession(appid));
   const [adjustedOnly, setAdjustedOnly] = useState(true);
+  const [detail, setDetail] = useState("");
+  const [detailBusy, setDetailBusy] = useState(false);
   const attached = shots.filter((x) => x.photo);
   const mismatch = sessionMismatch(session, a) && !attached.length;
   const hasPhoto = attached.length > 0 || (!!session && !mismatch);
@@ -35,7 +37,7 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
     saveAnswers(a, appid);
     try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ }
     closeModal?.();
-    void analyzePerformance(sym, a, secs, adjustedOnly);
+    void analyzePerformance(sym, a, secs, adjustedOnly, detail.trim());
   };
   const start = () => run();
   const up = (v: string) => setA({ ...a, up: v as Answers["up"], fsr: v === "fsr4" });
@@ -66,7 +68,7 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
         {!!session?.done && (
           <div className="px-hint">{t("sessDoneState", { date: new Date(session.done.at).toLocaleDateString() })}
             {verdictMeasure(session.done.measure, session.answers.fps, session.answers).heatWarn && <><br />{t("sessHeatWarn", { temp: String(verdictMeasure(session.done.measure, session.answers.fps, session.answers).temp) })}</>}
-            {verdictMeasure(session.done.measure, session.answers.fps, session.answers).kind === "headroom" && (session.rounds?.quality ?? 0) < 3 && (
+            {!!session.thumbs.length && verdictMeasure(session.done.measure, session.answers.fps, session.answers).kind === "headroom" && (session.rounds?.quality ?? 0) < 3 && (
               <GButton wide on disabled={!!pending} onClick={() => { closeModal?.(); void improveGraphics(); }}>{t("sessImprove")}</GButton>
             )}
           </div>
@@ -81,9 +83,10 @@ function PerformanceModal({ game, device, closeModal }: { game: string; device: 
             </div>
           </>
         )}
+        <DetailField value={detail} onChange={setDetail} onBusy={setDetailBusy} />
         <div className="px-hint px-cl-log">{t("measureReady")}</div>
         <div className="px-hint">{t("perfInfo", { time: fmtTime(secs) })}</div>
-        <div className="px-qz-row"><GButton on disabled={!!pending || !hasPhoto} onClick={start}>{t("startPerf", { time: fmtTime(secs) })}</GButton></div>
+        <div className="px-qz-row"><GButton on disabled={!!pending || !hasPhoto || detailBusy} onClick={start}>{t("startPerf", { time: fmtTime(secs) })}</GButton></div>
         {/^\d+$/.test(appid) && Number(appid) < 10_000_000 && (
           <GButton wide onClick={() => Navigation.NavigateToExternalWeb(`https://www.protondb.com/app/${appid}`)}>🔗 {t("protondb")}</GButton>
         )}

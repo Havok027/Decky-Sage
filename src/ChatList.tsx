@@ -9,7 +9,7 @@ import Shortcuts from "./Shortcuts";
 import { GButton, MsgThumb } from "./ui";
 import SettingsModal from "./SettingsModal";
 import { verdictMeasure } from "./optimizeData";
-import { cancelCapture, startCaptureNow, cancelSettings, chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, currentSession, improveGraphics, listen, restartSession, MAX_SHOTS, sendWaiting, toggleShot, useChat, verifySettings } from "./useChat";
+import { cancelCapture, cancelFailed, retryFailed, startCaptureNow, cancelSettings, chatKey, closeQuick, cancelWaiting, confirmSettings, copyText, currentSession, improveGraphics, listen, restartSession, MAX_SHOTS, sendWaiting, toggleShot, useChat, verifySettings } from "./useChat";
 
 const systemText = (s: Msg["sys"]): string => {
   if (!s) return "";
@@ -23,7 +23,7 @@ const systemText = (s: Msg["sys"]): string => {
 export default function ChatList({ messages, pending, pendingThumbs = [], game = "", quick = false }: { messages: Msg[]; pending: string; pendingThumbs?: string[]; game?: string; quick?: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const { quota, exhausted, waitShot, waitMsg, shots, shooting, capture } = useChat();
+  const { quota, exhausted, failedOpt, waitShot, waitMsg, shots, shooting, capture } = useChat();
   const queued = !!waitMsg && waitMsg.chat === chatKey();
   const waiting = !!waitShot && waitShot.chat === chatKey();
   const session = currentSession();
@@ -70,7 +70,16 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
         {messages.map((m, i) => bubble(i, m, m.role === "model"))}
         {!!pending && bubble("q", { role: "user", text: pending, thumbs: pendingThumbs })}
         {!!quota && !pending && <ModelPicker failed={quota} />}
-        {!!exhausted && !pending && (
+        {failedOpt && !pending && (
+          <div className="px-msg system">
+            <div className="px-sys">
+              {t("retryHint")}
+              <GButton wide on onClick={() => void retryFailed()}>{t("retrySend")}</GButton>
+              <GButton wide onClick={cancelFailed}>{t("cancelMsg")}</GButton>
+            </div>
+          </div>
+        )}
+        {!!exhausted && !pending && !failedOpt && (
           <div className="px-msg system">
             <div className="px-sys">
               {t("exhausted", { who: exhausted })}
@@ -112,7 +121,7 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
               {t("sessDoneState", { date: new Date(session.done.at).toLocaleDateString() })}
               {doneHeadroom?.kind === "headroom" && <><br />{t("sessHeadroom", { pct: String(doneHeadroom.headroom) })}</>}
               {doneHeadroom?.heatWarn && <><br />{t("sessHeatWarn", { temp: String(doneHeadroom.temp) })}</>}
-              {doneHeadroom?.kind === "headroom" && (session.rounds?.quality ?? 0) < 3 && (
+              {!!session.thumbs.length && doneHeadroom?.kind === "headroom" && (session.rounds?.quality ?? 0) < 3 && (
                 <GButton wide on disabled={shooting} onClick={() => void improveGraphics()}>{t("sessImprove")}</GButton>
               )}
               <GButton wide disabled={shooting} onClick={() => void restartSession()}>{t("sessRestart")}</GButton>
