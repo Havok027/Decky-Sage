@@ -1,5 +1,4 @@
-# Decky-Sage 0.4.47
+# Decky-Sage 0.4.48
 
-- Melhores configurações e Analisar desempenho viraram uma opção só, **Otimizar jogo**: mesma janela, mesma medição. O sintoma (travando, FPS baixo, esquentando, bateria) é um campo opcional — com sintoma, a resposta aponta o gargalo; sem, monta as configurações para a meta.
-- Timer da medição também no chat, como mensagem do sistema contando o tempo, com botão para cancelar. Ao terminar, a mesma mensagem vira o resultado: FPS, 1% low, GPU, temperatura e gargalo, antes de a IA responder.
-- Correção da trava do overlay ao medir: o timer não varre mais os módulos da Steam a cada tentativa (isso congelava a interface). Se a camada do timer falhar, a medição segue sem ele, com os avisos de início e fim.
+- Correção na captura de fotos novas (quando resolução, FPS alvo, prioridade ou fonte do FG mudam): o botão Enviar fica travado até tirar pelo menos um print novo. Tocar nele sem print não reseta mais o processo, e as fotos antigas não aparecem mais nessa tela para não confundir com as novas — contador e miniaturas mostram só os prints recém-tirados. Cancelar continua saindo sem perder o formulário.
+- Correção na pergunta "Você ajustou só o que foi pedido da última vez?": o botão "Sim, só isso" já nascia marcado e o clique não fazia nada. Agora ele confirma e segue o fluxo usando a foto e o log da sessão; se resolução, meta, prioridade ou fonte do FG mudaram, ele leva para a captura de fotos novas em vez de travar. "Ajustei outras coisas" e "Reiniciar captura" seguem exigindo fotos novas.

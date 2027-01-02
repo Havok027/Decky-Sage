@@ -751,6 +751,7 @@ export const verifySettings = async (choice: "only" | "other" | "restart") => {
 export const confirmSettings = async (withShot: boolean) => {
   const wait = state.waitShot;
   if (!wait || wait.verify || state.pending || state.shooting || state.recording || state.capture) return;
+  if ((wait.mismatch || wait.measure) && !state.shots.length) return; // foto nova obrigatória: Enviar sem print não reseta nada
   if (state.waitShot !== wait || state.capture) return; // segundo toque
   if (!viewing() && runningAppId()) {
     if (!withShot || !state.shots.length) { update({ waitShot: { ...wait, measure: true } }); return; } // com medição, o print é necessário

@@ -99,20 +99,23 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
   const hasPhoto = attached.length > 0 || (!!session?.thumbs.length && !mismatch);
   const thumbs = attached.length ? attached.map((x) => x.thumb) : session?.thumbs ?? [];
   const symptom = sym !== "5";
+  const up = (v: string) => setA({ ...a, up: v as Answers["up"], fsr: v === "fsr4" });
+  const send = (only = adjustedOnly) => {
+    saveAnswers(a, appid);
+    try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ }
+    closeModal?.();
+    // Mismatch exige foto nova: vai para a captura no chat, sem travar nem medir com dado velho.
+    if (symptom && !mismatch) void analyzePerformance(sym, a, secs, only, detail.trim());
+    else queueSettings(a, detail.trim());
+  };
   const choose = async (choice: "only" | "other" | "restart") => {
-    if (choice === "only") { setAdjustedOnly(true); return; }
+    // "Sim, só isso" já nasce marcado: o clique confirma e segue o fluxo (foto/log da sessão),
+    // não é só uma marcação — antes ele não fazia nada visível.
+    if (choice === "only") { setAdjustedOnly(true); send(true); return; }
     await restartSession(); // ajustou outras coisas ou reiniciar: exige fotos novas
     setSession(null);
     setAdjustedOnly(false);
     notify("sessCleared");
-  };
-  const up = (v: string) => setA({ ...a, up: v as Answers["up"], fsr: v === "fsr4" });
-  const send = () => {
-    saveAnswers(a, appid);
-    try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ }
-    closeModal?.();
-    if (symptom) void analyzePerformance(sym, a, secs, adjustedOnly, detail.trim());
-    else queueSettings(a, detail.trim());
   };
   return (
     <ModalRoot closeModal={closeModal} onCancel={closeModal}>
@@ -146,9 +149,9 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
           <>
             <div className="px-hint">{t("perfAskAdjusted")}</div>
             <div className="px-qz-row">
-              <GButton on={adjustedOnly} onClick={() => void choose("only")}>{t("sessOnly")}</GButton>
-              <GButton onClick={() => void choose("other")}>{t("sessOther")}</GButton>
-              <GButton onClick={() => void choose("restart")}>{t("sessRestart")}</GButton>
+              <GButton on={adjustedOnly} disabled={!!pending || detailBusy} onClick={() => void choose("only")}>{t("sessOnly")}</GButton>
+              <GButton disabled={!!pending || detailBusy} onClick={() => void choose("other")}>{t("sessOther")}</GButton>
+              <GButton disabled={!!pending || detailBusy} onClick={() => void choose("restart")}>{t("sessRestart")}</GButton>
             </div>
           </>
         )}
@@ -157,7 +160,7 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
           : symptom && !hasPhoto ? t("perfNeedShot")
           : `${loadMeasure(appid) ? t("hasMeasure") : t("noMeasure")} · ${t("shotHelps")}`}</div>
         <div className="px-qz-row">
-          <GButton on disabled={!!pending || detailBusy || (symptom && !hasPhoto)} onClick={send}>{t("send")}</GButton>
+          <GButton on disabled={!!pending || detailBusy || (symptom && !hasPhoto)} onClick={() => send()}>{t("send")}</GButton>
         </div>
         {/^\d+$/.test(appid) && Number(appid) < 10_000_000 && (
           <GButton wide onClick={() => Navigation.NavigateToExternalWeb(`https://www.protondb.com/app/${appid}`)}>🔗 {t("protondb")}</GButton>

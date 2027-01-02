@@ -32,7 +32,7 @@ export function GButton({ children, onClick, disabled, on, autoFocus, style, lab
       disabled={disabled}
       aria-label={label}
       style={{ opacity: disabled ? 0.5 : 1, ...style }}
-      onClick={onClick}
+      onClick={disabled ? undefined : onClick}
     >
       {icon}
       {children}

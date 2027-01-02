@@ -97,7 +97,9 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
         {waiting && !pending && (
           <div className="px-msg system">
             <div className="px-sys">
-              {!!session && session.thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}
+              {waitShot!.verify
+                ? session?.thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)
+                : shots.map((x, i) => <MsgThumb key={i} thumb={x.thumb} />)}
               {waitShot!.verify ? (
                 <>
                   {t("sessSaved", { date: sessionDate })}
@@ -113,7 +115,7 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
                   <br />{t("onlyChanges")}
                   {waitShot!.measure && <><br />{t("capHint")}</>}
                   <GButton wide disabled={shooting || shots.length >= MAX_SHOTS} onClick={() => void toggleShot()}>📷 {t("print")} ({shots.length}/{MAX_SHOTS})</GButton>
-                  <GButton wide on disabled={shooting || !shots.length} onClick={() => void confirmSettings(true)}>{t("send")}</GButton>
+                  <GButton wide on={!!shots.length} disabled={shooting || !shots.length} onClick={() => void confirmSettings(true)}>{t("send")}</GButton>
                   {!waitShot!.measure && !waitShot!.mismatch && <GButton wide disabled={shooting} onClick={() => void confirmSettings(false)}>{t("noShot")}</GButton>}
                 </>
               )}
@@ -161,7 +163,7 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
               {waitMsg.q}
               <br />{t("waitMore")}
               <GButton wide disabled={shooting || shots.length >= MAX_SHOTS} onClick={() => void toggleShot()}>📷 {t("morePrint")} ({shots.length}/{MAX_SHOTS})</GButton>
-              <GButton wide on disabled={shooting || !shots.length} onClick={() => void sendWaiting()}>{t("send")}</GButton>
+              <GButton wide on={!!shots.length} disabled={shooting || !shots.length} onClick={() => void sendWaiting()}>{t("send")}</GButton>
               <GButton wide onClick={() => void cancelWaiting()}>{t("cancelMsg")}</GButton>
             </div>
           </div>

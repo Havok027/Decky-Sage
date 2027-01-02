@@ -18,7 +18,7 @@ test("janela única: configurações + sintoma opcional, sem segunda opção", (
   assert.match(messages, /LOCKED[^=]*= \[\["5", "⚙️"\]\]/);
   // Sintoma opcional na mesma janela; com sintoma vai ao gargalo, sem vai às configurações.
   assert.match(q, /label=\{t\("rSym"\)\}/);
-  assert.match(q, /symptom \? void analyzePerformance|if \(symptom\) void analyzePerformance/);
+  assert.match(q, /if \(symptom && !mismatch\) void analyzePerformance/);
   assert.match(q, /else queueSettings/);
   // Sem campo FPS total; único texto é o detalhe extra.
   assert.doesNotMatch(q, /rFgTotal/);
@@ -50,4 +50,27 @@ test("timer no chat: mensagem do sistema, resultado e cancelar", () => {
   assert.match(useChat, /stopMeasureTimer\(\);\s*\n\s*dropMeasureMsg\(true\)/);
   assert.match(i18n, /sysMeasuring: "⚙️ Sistema: medindo… \{time\}"/);
   assert.match(i18n, /sysResult: "⚙️ Sistema: medido ✓"/);
+});
+
+test("captura nova: Enviar travado sem print novo, foto antiga não confunde", () => {
+  const ui = read("ui.tsx");
+  // Botão desabilitado não dispara clique (controle inclusive).
+  assert.match(ui, /onClick=\{disabled \? undefined : onClick\}/);
+  // Enviar só acende/libera com print novo; contador e miniaturas são dos prints novos.
+  assert.match(chat, /on=\{!!shots\.length\} disabled=\{shooting \|\| !shots\.length\} onClick=\{\(\) => void confirmSettings\(true\)\}/);
+  assert.match(chat, /shots\.map\(\(x, i\) => <MsgThumb key=\{i\} thumb=\{x\.thumb\} \/>\)/);
+  assert.doesNotMatch(chat, /\{!!session && session\.thumbs\.map/);
+  // Trava no envio: mismatch/medição sem print novo retorna sem resetar o processo.
+  assert.match(useChat, /\(wait\.mismatch \|\| wait\.measure\) && !state\.shots\.length\) return/);
+  // Cancelar sai da espera; formulário segue salvo por jogo.
+  assert.match(useChat, /cancelSettings = async \(\) => \{[^}]*waitShot: null/);
+  assert.match(q, /saveAnswers\(a, appid\)/);
+});
+
+test("Sim, só isso confirma e segue; outras/reiniciar exigem foto nova", () => {
+  assert.match(q, /if \(choice === "only"\) \{ setAdjustedOnly\(true\); send\(true\); return; \}/);
+  assert.match(q, /if \(symptom && !mismatch\) void analyzePerformance\(sym, a, secs, only, detail\.trim\(\)\)/);
+  assert.match(q, /else queueSettings\(a, detail\.trim\(\)\)/); // mismatch: captura nova no chat
+  assert.match(q, /await restartSession\(\); \/\/ ajustou outras coisas ou reiniciar/);
+  assert.match(q, /onClick=\{\(\) => send\(\)\}/); // Enviar não passa o evento como "only"
 });
