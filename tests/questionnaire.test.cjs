@@ -5,27 +5,49 @@ const path = require("node:path");
 
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", "src", f), "utf8");
 const q = read("Questionnaire.tsx");
-const perf = read("Performance.tsx");
 const css = read("styles.ts");
 const i18n = read("i18n.ts");
+const shortcuts = read("Shortcuts.tsx");
+const messages = read("messages.ts");
+const chat = read("ChatList.tsx");
+const useChat = read("useChat.ts");
 
-test("janela compacta: sem campo FPS total, 6 perguntas em linha", () => {
-  // A medição pelo gamescope já dá o FPS final; o campo manual só poluía.
+test("janela única: configurações + sintoma opcional, sem segunda opção", () => {
+  assert.ok(!fs.existsSync(path.join(__dirname, "..", "src", "Performance.tsx")));
+  assert.doesNotMatch(shortcuts, /openPerformance/);
+  assert.match(messages, /LOCKED[^=]*= \[\["5", "⚙️"\]\]/);
+  // Sintoma opcional na mesma janela; com sintoma vai ao gargalo, sem vai às configurações.
+  assert.match(q, /label=\{t\("rSym"\)\}/);
+  assert.match(q, /symptom \? void analyzePerformance|if \(symptom\) void analyzePerformance/);
+  assert.match(q, /else queueSettings/);
+  // Sem campo FPS total; único texto é o detalhe extra.
   assert.doesNotMatch(q, /rFgTotal/);
-  assert.doesNotMatch(perf, /rFgTotal/);
-  // 0.4.46: único campo de texto é o detalhe extra opcional, nas duas janelas.
   assert.strictEqual((q.match(/<TextField/g) || []).length, 1);
   assert.match(q, /DetailField/);
-  assert.match(perf, /<DetailField/);
   assert.doesNotMatch(i18n, /rFgTotal/);
-  // Rótulo e opções na mesma linha nas 6 perguntas.
-  assert.strictEqual((q.match(/<Row compact/g) || []).length, 6);
+  // 7 perguntas compactas em linha (res, fps, fg, upscale, prioridade, sintoma, tempo).
+  assert.strictEqual((q.match(/<Row compact/g) || []).length, 7);
   assert.match(css, /\.px-qz-row\.compact \{ flex-direction: row/);
-  // Prioridade e tempo sem grade 2x2/3x2: uma linha só de botões.
   assert.doesNotMatch(q, /cols=/);
-  // Uma linha de estado só (medição + print).
-  assert.match(q, /hasMeasure"\) : t\("noMeasure"\)\} · \{t\("shotHelps"\)\}/);
-  // Respostas lembradas por jogo continuam.
+  assert.match(q, /hasMeasure"\) : t\("noMeasure"\)\} · \$\{t\("shotHelps"\)\}/);
   assert.match(q, /loadAnswers\(appid\)/);
   assert.match(q, /saveAnswers\(a, appid\)/);
+  // Sessão preservada na janela única: concluído, melhorar gráfico, reiniciar.
+  assert.match(q, /sessDoneState/);
+  assert.match(q, /improveGraphics/);
+  assert.match(q, /sessRestart/);
+});
+
+test("timer no chat: mensagem do sistema, resultado e cancelar", () => {
+  assert.match(chat, /measureMsg/);
+  assert.match(chat, /sysMeasuring/);
+  assert.match(chat, /cancelCapture/);
+  assert.match(useChat, /beginMeasureMsg/);
+  assert.match(useChat, /endMeasureMsg\(text\)/);
+  assert.match(useChat, /measureResultLine/);
+  assert.match(useChat, /sysCancelled/);
+  // Cancelar limpa timer e estado, devolve formulário/prints.
+  assert.match(useChat, /stopMeasureTimer\(\);\s*\n\s*dropMeasureMsg\(true\)/);
+  assert.match(i18n, /sysMeasuring: "⚙️ Sistema: medindo… \{time\}"/);
+  assert.match(i18n, /sysResult: "⚙️ Sistema: medido ✓"/);
 });

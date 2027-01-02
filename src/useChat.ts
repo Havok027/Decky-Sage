@@ -3,9 +3,9 @@ import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { ask, cancelAsk, clearHistory, getDevice, setModel, discardShot, dropAudio, getState, playAudio, shotPreview, shotFull, pinShots, unpinShots, startAudio, stopAudio, takeShot, setProvider, installProvider, uninstallProvider, cancelMeasure } from "./api";
 import { setPanelCheck, stopMeasureTimer } from "./measureTimer";
-import { bottleneckRequest, cleanOptReply, clearSession, compareMeasures, hasAdjustBlock, expireSession, loadMeasure, loadSession, logSummary, MAX_ROUNDS, measureIsFinal, qualityRequest, retryExtra, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
+import { bottleneckRequest, cleanOptReply, clearSession, compareMeasures, hasAdjustBlock, expireSession, loadMeasure, loadSession, logSummary, MAX_ROUNDS, measureIsFinal, measureResultLine, qualityRequest, retryExtra, saveMeasure, saveSession, sessionContext, sessionMismatch, settingsRequest, shotMeta, smallGain, verdictMeasure } from "./optimizeData";
 import type { Measure, OptSession, SessionRun } from "./optimizeData";
-import { captureLog, measureSecs, newCapture, NO_FPS, skipWarmup, sleep } from "./capture";
+import { captureLog, measureSecs, newCapture, NO_FPS, skipWarmup, sleep, WARMUP } from "./capture";
 import { protonInfo } from "./protondb";
 import { lang, langSetting, saveLangSetting, setAiName, t } from "./i18n";
 import type { Answers, ModelInfo, Msg } from "./types";
@@ -23,7 +23,7 @@ function loadSpoiler(): boolean {
 /** Estado único do chat, compartilhado entre o menu rápido e a tela cheia. */
 export const MAX_SHOTS = 4;
 interface Shot { thumb: string; photo: string }
-let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string; measure?: boolean; verify?: boolean; mismatch?: boolean; detail?: string } | null, failedOpt: false, capture: "" as "" | "warmup" | "measure" };
+let state = { messages: [] as Msg[], pending: "", draft: "", useGame: true, recording: false, audio: 0, shots: [] as Shot[], shooting: false, waitMsg: null as { q: string; hint: string; chat: string } | null, spoiler: loadSpoiler(), multi: loadMulti(), langChoice: langSetting(), quick: false, models: [] as ModelInfo[], autoswitch: true, quota: "", exhausted: "", pendingThumbs: [] as string[], game: "", view: null as { key: string; game: string } | null, audioOk: true, waitShot: null as { a: Answers; chat: string; measure?: boolean; verify?: boolean; mismatch?: boolean; detail?: string } | null, failedOpt: false, capture: "" as "" | "warmup" | "measure", measureMsg: null as { phase: "warmup" | "measure"; endsAt: number } | null };
 const subscribers = new Set<() => void>();
 const update = (patch: Partial<typeof state>) => {
   state = { ...state, ...patch };
@@ -34,6 +34,23 @@ export const notify = (key: string, code?: number, vars?: Record<string, string>
   toaster.toast({ title: t("app"), body: t(key, vars) + ((key === "ERR" || key === "BUSY") && code ? ` (${code})` : "") });
 /** Rótulos do formato em blocos (Ajustar/De → Para/Por quê), no idioma do plugin. */
 const changeLabels = () => ({ adjust: t("setAdjust"), from: t("setFrom"), to: t("setTo"), why: t("setWhy") });
+/** Timer da medição também no chat, como mensagem do sistema: uma só, atualizando;
+ * ao terminar vira o resultado (FPS/low/GPU) antes de a IA responder. */
+const beginMeasureMsg = (secs: number, warmup = 0) =>
+  update({ measureMsg: { phase: warmup ? "warmup" : "measure", endsAt: Date.now() + (warmup || secs) * 1000 } });
+const measuringMsg = (secs: number) =>
+  update({ measureMsg: { phase: "measure", endsAt: Date.now() + secs * 1000 } });
+const endMeasureMsg = (text = "") => {
+  if (!state.measureMsg) return;
+  const line = text ? measureResultLine(text, t("bottleneck")) : "";
+  update({ measureMsg: null, messages: [...state.messages,
+    { role: "system" as const, text: line ? `${t("sysResult")} · ${line}` : t("sysResult") }] });
+};
+const dropMeasureMsg = (cancelled = false) => {
+  if (!state.measureMsg) return;
+  update({ measureMsg: null, ...(cancelled
+    ? { messages: [...state.messages, { role: "system" as const, text: t("sysCancelled") }] } : {}) });
+};
 const optLabels = () => ({ changes: t("setChanges"), full: t("setFull"), none: t("setNone"), spare: t("setSpare"), short: t("setShort"), log: t("logLabel"), noLog: t("noLog"), reading: t("logReading"), ...changeLabels() });
 export const runningGame = (): string => Router.MainRunningApp?.display_name ?? "";
 export const runningAppId = (): string => String(Router.MainRunningApp?.appid ?? "");
@@ -256,6 +273,7 @@ export const disposeChat = () => {
   newCapture(); // acorda esperas da sessão velha
   void cancelMeasure().catch(() => {}); // e para a medição no backend, sem envio depois
   held = null;
+  dropMeasureMsg();
   stopMeasureTimer();
   if (poller) clearInterval(poller);
   poller = undefined;
@@ -548,11 +566,13 @@ export const improveGraphics = async () => {
   const token = newCapture();
   skipWarmup();
   update({ capture: "measure" });
+  beginMeasureMsg(60);
   notify("collecting", undefined, { time: fmtTime(60) });
   const text = await captureLog(token, appid, 60, a.fps, () => {});
   update({ capture: "" });
-  if (text === null) return;
-  if (!text || text === NO_FPS) { notify(text === NO_FPS ? "capNoFps" : "capFail"); return; }
+  if (text === null) { dropMeasureMsg(); return; }
+  if (!text || text === NO_FPS) { dropMeasureMsg(); notify(text === NO_FPS ? "capNoFps" : "capFail"); return; }
+  endMeasureMsg(text);
   const measured: Measure = { at: Date.now(), secs: 60, text, final: measureIsFinal(text) };
   notify("capDoneGs"); // fim da medição por aviso (reserva do timer na tela)
   saveMeasure(appid, measured);
@@ -589,11 +609,13 @@ export const analyzePerformance = async (sym: string, a: Answers, secs = 60, adj
   const token = newCapture();
   skipWarmup(); // o usuário já está jogando: mede já, sem a espera de 2 min
   update({ capture: "measure" });
+  beginMeasureMsg(secs);
   notify("collecting", undefined, { time: fmtTime(secs) });
   const text = await captureLog(token, appid, secs, a.fps, () => {});
   update({ capture: "" });
-  if (text === null) return; // cancelada: nada é enviado
-  if (!text || text === NO_FPS) { notify(text === NO_FPS ? "capNoFps" : "capFail"); return; }
+  if (text === null) { dropMeasureMsg(); return; } // cancelada: nada é enviado
+  if (!text || text === NO_FPS) { dropMeasureMsg(); notify(text === NO_FPS ? "capNoFps" : "capFail"); return; }
+  endMeasureMsg(text);
   const measured: Measure = { at: Date.now(), secs, text, final: measureIsFinal(text) };
   notify("capDoneGs"); // fim da medição por aviso (reserva do timer na tela)
   saveMeasure(appid, measured);
@@ -651,9 +673,12 @@ export const startCaptureNow = () => {
 
 export const cancelCapture = () => {
   if (!state.capture) return;
-  newCapture();
+  newCapture(); // sessão velha nunca envia: sem duplicar
   void cancelMeasure().catch(() => {});
-  giveBack();
+  stopMeasureTimer();
+  dropMeasureMsg(true);
+  if (held) giveBack(); // formulário e prints de volta
+  else update({ capture: "" });
 };
 
 /** Jogo aberto: avisa, espera 2 min, mede pelo gamescope e só então envia à IA. */
@@ -664,10 +689,12 @@ const captureThenAsk = async (wait: Wait, shotsIn: Shot[] = state.shots, adjuste
   const secs = measureSecs();
   held = { wait, shots: shotsIn, token: mine };
   update({ waitShot: null, shots: [], capture: "warmup" });
+  beginMeasureMsg(secs, WARMUP);
   Navigation.CloseSideMenus();
   notify("capWarn", undefined, { time: fmtTime(secs) });
-  const text = await captureLog(mine, appid, secs, wait.a.fps, () => { update({ capture: "measure" }); notify("capStart", undefined, { time: fmtTime(secs) }); });
-  if (text === null) { if (held?.token === mine) giveBack(); return; }
+  const text = await captureLog(mine, appid, secs, wait.a.fps, () => { update({ capture: "measure" }); measuringMsg(secs); notify("capStart", undefined, { time: fmtTime(secs) }); });
+  if (text === null) { dropMeasureMsg(); if (held?.token === mine) giveBack(); return; }
+  if (text && text !== NO_FPS) endMeasureMsg(text); else dropMeasureMsg();
   if (text && text !== NO_FPS) {
     saveMeasure(appid, { at: Date.now(), secs, text, final: measureIsFinal(text) });
     notify("capDoneGs"); // fim da medição por aviso (reserva do timer na tela)

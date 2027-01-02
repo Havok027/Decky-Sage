@@ -1,6 +1,6 @@
 import * as deckyUi from "@decky/ui";
 import { Router } from "@decky/ui";
-import { useEffect, useState } from "react";
+import { Component, useEffect, useState, type ReactNode } from "react";
 import { t } from "./i18n";
 
 /** Timer da medição por cima do jogo, na camada global da Steam UI.
@@ -37,11 +37,17 @@ function isCompositionHook(fn: unknown): fn is CompositionHook {
     && !src.includes("m_mapCompositionStateRequests");
 }
 
-/** Só o acerto fica guardado: não achar agora não pode condenar as próximas medições. */
+/** Só o acerto fica guardado; a varredura de módulos roda UMA vez por carga.
+ * Varrer todos os módulos da Steam (toString em cada export) na thread da UI
+ * congela o overlay — e repetir isso a cada segundo, quando nenhum caminho
+ * respondia, travava a Steam ao começar a medir. */
 let cachedHook: CompositionHook | null = null;
+let hookScanned = false;
 
 function findModuleHook(): CompositionHook | null {
   if (cachedHook) return cachedHook;
+  if (hookScanned) return null;
+  hookScanned = true;
   const ui = deckyUi as Record<string, unknown>;
   try {
     const findExport = ui.findModuleExport as ((pred: (e: unknown) => boolean) => unknown) | undefined;
@@ -83,14 +89,23 @@ type CompositionPath =
   | { kind: "store"; store: CompositionStore };
 
 function resolveComposition(): CompositionPath | null {
-  const hook = findModuleHook();
-  if (hook) return { kind: "hook", hook };
+  // Loja da janela principal primeiro: acesso direto e barato, caminho provado
+  // no aparelho. A varredura de módulos só entra se a loja não existir.
   const store = mainWindowStore();
-  return store ? { kind: "store", store } : null;
+  if (store) return { kind: "store", store };
+  const hook = findModuleHook();
+  return hook ? { kind: "hook", hook } : null;
+}
+
+/** Composição é enfeite: se ela lançar, some só o pedido — nunca a árvore da Steam. */
+class CompositionBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? null : this.props.children; }
 }
 
 function HookRequest({ hook }: { hook: CompositionHook }) {
-  hook(COMPOSITION_NOTIFICATION);
+  try { hook(COMPOSITION_NOTIFICATION); } catch { /* sem composição: fica a notificação */ }
   return null;
 }
 
@@ -109,17 +124,25 @@ function StoreRequest({ store }: { store: CompositionStore }) {
  * plugin) e, se a Steam ainda não subiu, procura de novo enquanto o timer
  * estiver na tela. */
 function CompositionRequest() {
-  const [path, setPath] = useState<CompositionPath | null>(resolveComposition);
+  const [path, setPath] = useState<CompositionPath | null>(null);
   useEffect(() => {
-    if (path) return;
+    // Resolve depois da primeira pintura: nada de trabalho pesado no render
+    // que o clique em medir acabou de disparar.
+    let found = resolveComposition();
+    if (found) { setPath(found); return; }
+    // Sem caminho ainda: só recheca a loja (barato), nunca revarre módulos.
     const timer = setInterval(() => {
-      const found = resolveComposition();
-      if (found) setPath(found);
+      const store = mainWindowStore();
+      if (store) { clearInterval(timer); setPath({ kind: "store", store }); }
     }, 1000);
     return () => clearInterval(timer);
-  }, [path]);
+  }, []);
   if (!path) return null;
-  return path.kind === "hook" ? <HookRequest hook={path.hook} /> : <StoreRequest store={path.store} />;
+  return (
+    <CompositionBoundary>
+      {path.kind === "hook" ? <HookRequest hook={path.hook} /> : <StoreRequest store={path.store} />}
+    </CompositionBoundary>
+  );
 }
 
 type TimerState = { endsAt: number; appid: string; done: boolean } | null;

@@ -24,13 +24,12 @@ Las fotos se tomaron en la fase Decky-Gemi, antes del cambio de nombre.
 - Preguntas por texto, por **audio** (grabación con PipeWire/PulseAudio) y con **captura** de pantalla adjunta, que se borra del equipo tras el envío.
 - Atajos de juego que hacen la captura por ti: ¿Qué es esto en pantalla y para qué sirve?, ¿Cómo funciona esto?, ¿A dónde voy ahora?, ¿Cómo vencer esto?, ¿Cuál es el próximo objetivo?
 - Cada pregunta informa a la IA del equipo real (nombre, SteamOS, pantalla y RAM), así las respuestas sirven para tu portátil y no solo para la Steam Deck.
-- **Mejores ajustes**: cuestionario por juego (resolución, FPS objetivo de 30 a 120, framegen, FSR 4 mod, prioridad) con TDP sugerido en la respuesta.
-- **Analizar rendimiento**: mide CPU, GPU, temperaturas, ventilador, consumo y batería durante el tiempo que elijas (de 20 s a 10 min), con la tendencia a lo largo de la medición, junto con los **FPS y el 1% low de MangoHud**. Indicas la meta de FPS, el escalador (ninguno, FSR o FSR 4 mod) y el framegen; la IA los compara con lo medido, señala el cuello de botella, evalúa el escalador y el framegen, y sugiere el mejor Proton.
+- **Optimizar juego**: cuestionario por juego (resolución, FPS objetivo de 30 a 120, framegen, escalador, prioridad y síntoma opcional) medido con gamescope; sin síntoma monta los ajustes para la meta, con síntoma señala el cuello de botella. El temporizador de la medición aparece en el chat como mensaje del sistema, con el resultado (FPS, 1% low, GPU) antes de la respuesta.
 - El análisis calcula hallazgos objetivos (temperatura de 90 °C o más, FPS bajo la meta, tirones, GPU saturada, CPU limitando, límite de energía, RAM llena) y la IA sugiere ajustes por efecto esperado. Consulta el resumen de **ProtonDB** del juego (nivel, nota y reportes) y tiene un botón para abrir la página.
 - Estilo de respuesta (Corta, Normal o Detallada) y modo Sin spoilers.
 - **Cambio automático de modelo y de IA** cuando se agota la cuota, con aviso en el chat y opción de elegir otro modelo.
 - Botones Parar y Copiar, y una notificación cuando llega la respuesta con el menú cerrado.
-- **Mensajes automáticos editables** (pestaña General en Configuración): hasta 20, con los predeterminados restaurables y captura opcional en los que crees. Mejores ajustes y Analizar rendimiento son fijos.
+- **Mensajes automáticos editables** (pestaña General en Configuración): hasta 20, con los predeterminados restaurables y captura opcional en los que crees. Optimizar juego es fijo.
 - Idiomas: portugués, inglés y español (automático según Steam o elegido en Configuración).
 
 ## Instalación

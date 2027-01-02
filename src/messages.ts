@@ -3,7 +3,7 @@ import { t } from "./i18n";
 
 /** Mensagens automáticas (atalhos de jogo). As de análise (5 e 6) têm lógica própria e são imutáveis. */
 export const DEFAULTS: Array<[string, string]> = [["1", "💡"], ["7", "❓"], ["2", "🧭"], ["3", "⚔️"], ["4", "🎯"]];
-export const LOCKED: Array<[string, string]> = [["5", "⚙️"], ["6", "📊"]];
+export const LOCKED: Array<[string, string]> = [["5", "⚙️"]]; // otimizar: configurações + gargalo numa janela só
 export const MAX_MESSAGES = 20;
 export const MAX_CHARS = 200;
 

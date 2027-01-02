@@ -24,13 +24,12 @@ The photos were taken during the Decky-Gemi phase, before the rename.
 - Questions by text, by **audio** (recorded through PipeWire/PulseAudio) and with a **screenshot** attached, which is deleted from the device after sending.
 - Game shortcuts that take the screenshot for you: What is this on screen, and what does it do?, How does this work?, Where do I go now?, How do I beat this?, What is my next objective?
 - Every question tells the AI your real device (name, SteamOS, screen and RAM), so answers fit your handheld, not just the Steam Deck.
-- **Best settings**: per-game questionnaire (resolution, target FPS from 30 to 120, frame generation, FSR 4 mod, priority) with a suggested TDP in the answer.
-- **Analyze performance**: measures CPU, GPU, temperatures, fan, power and battery for the time you choose (20 s to 10 min), with the trend over the measurement, together with the **FPS and 1% low from MangoHud**. You set the target FPS, the upscaler (none, FSR or FSR 4 mod) and frame generation; the AI compares them with the measurements, points out the bottleneck, judges the upscaler and frame generation, and suggests the best Proton.
+- **Optimize game**: per-game questionnaire (resolution, target FPS 30–120, frame generation, upscaler, priority and optional symptom) measured via gamescope; no symptom builds settings for the target, a symptom points out the bottleneck. The measurement timer shows in chat as a system message, with the result (FPS, 1% low, GPU) before the answer.
 - The analysis computes objective findings (temperature at 90 °C or more, FPS below the target, stutter, saturated GPU, CPU-bound, power limit, full RAM) and the AI suggests adjustments by expected effect. It checks the game's **ProtonDB** summary (tier, score and reports) and has a button to open the page.
 - Answer style (Short, Normal or Detailed) and a No spoilers mode.
 - **Automatic model and AI switch** when the quota runs out, with a notice in the chat and the option to pick another model.
 - Stop and Copy buttons, plus a notification when the answer arrives with the menu closed.
-- **Editable automatic messages** (General tab in Settings): up to 20, with defaults you can restore and an optional screenshot on the ones you create. Best settings and Analyze performance are fixed.
+- **Editable automatic messages** (General tab in Settings): up to 20, with defaults you can restore and an optional screenshot on the ones you create. Optimize game is fixed.
 - Languages: Portuguese, English and Spanish (automatic from Steam or chosen in Settings).
 
 ## Installation

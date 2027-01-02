@@ -1,11 +1,11 @@
-import { Focusable, ModalRoot, showModal, TextField } from "@decky/ui";
+import { Focusable, ModalRoot, Navigation, showModal, TextField } from "@decky/ui";
 import { useState } from "react";
 import { t } from "./i18n";
-import { loadMeasure, loadSession } from "./optimizeData";
+import { loadMeasure, loadSession, sessionMismatch, verdictMeasure } from "./optimizeData";
 import { TIME_KEY } from "./capture";
 import { type Answers, DEFAULT_ANSWERS, fgSource, type FgSource } from "./types";
 import { GButton, MsgThumb, Skin } from "./ui";
-import { deviceName, notify, queueSettings, runningAppId, runningGame, useChat } from "./useChat";
+import { analyzePerformance, deviceName, improveGraphics, notify, queueSettings, restartSession, runningAppId, runningGame, useChat } from "./useChat";
 import { dropAudio, startAudio, stopAudio, transcribeAudio } from "./api";
 
 const horizontal = { "flow-children": "horizontal" } as any;
@@ -75,18 +75,45 @@ export function DetailField({ value, onChange, onBusy }: { value: string; onChan
 }
 
 const TIMES = [20, 60, 180, 300, 600];
-const savedSecs = (): number => { try { const n = Number(localStorage.getItem(TIME_KEY)); return TIMES.includes(n) ? n : 300; } catch { return 300; } };
+const savedSecs = (): number => {
+  try {
+    const n = Number(localStorage.getItem(TIME_KEY) ?? localStorage.getItem("decky-sage-perf-secs"));
+    return TIMES.includes(n) ? n : 300;
+  } catch { return 300; }
+};
 
+/** Janela única: configurações para a meta e, com sintoma, o gargalo — mesma medição.
+ * Sem sintoma ("Só otimizar") segue o fluxo de configurações; com sintoma, o de gargalo. */
 function QuestionnaireModal({ game, device, closeModal }: { game: string; device: string; closeModal?: () => void }) {
   const appid = runningAppId();
   const [a, setA] = useState<Answers>(() => loadAnswers(appid));
   const [secs, setSecs] = useState(savedSecs);
+  const [sym, setSym] = useState("5"); // 5 = sem sintoma, só otimizar
   const [detail, setDetail] = useState("");
   const [detailBusy, setDetailBusy] = useState(false);
+  const [session, setSession] = useState(() => loadSession(appid));
+  const [adjustedOnly, setAdjustedOnly] = useState(true);
   const { pending, shots } = useChat();
   const attached = shots.filter((x) => x.photo);
-  const thumbs = attached.length ? attached.map((x) => x.thumb) : loadSession(appid)?.thumbs ?? [];
-  const yesNo: Array<[boolean, string]> = [[true, t("yes")], [false, t("no")]];
+  const mismatch = sessionMismatch(session, a) && !attached.length;
+  const hasPhoto = attached.length > 0 || (!!session?.thumbs.length && !mismatch);
+  const thumbs = attached.length ? attached.map((x) => x.thumb) : session?.thumbs ?? [];
+  const symptom = sym !== "5";
+  const choose = async (choice: "only" | "other" | "restart") => {
+    if (choice === "only") { setAdjustedOnly(true); return; }
+    await restartSession(); // ajustou outras coisas ou reiniciar: exige fotos novas
+    setSession(null);
+    setAdjustedOnly(false);
+    notify("sessCleared");
+  };
+  const up = (v: string) => setA({ ...a, up: v as Answers["up"], fsr: v === "fsr4" });
+  const send = () => {
+    saveAnswers(a, appid);
+    try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ }
+    closeModal?.();
+    if (symptom) void analyzePerformance(sym, a, secs, adjustedOnly, detail.trim());
+    else queueSettings(a, detail.trim());
+  };
   return (
     <ModalRoot closeModal={closeModal} onCancel={closeModal}>
       <Skin>
@@ -98,17 +125,43 @@ function QuestionnaireModal({ game, device, closeModal }: { game: string; device
           options={[[30, "30"], [40, "40"], [60, "60"], [120, "120"]]} />
         <Row compact label={t("rFg")} value={a.fg} onPick={(fg) => setA({ ...a, fg })}
           options={[["none", t("fgNone")], ["native", t("fgNative")], ["external", t("fgExternal")]] as Array<[FgSource, string]>} />
-        <Row compact label={t("rFsr")} value={a.fsr} onPick={(fsr) => setA({ ...a, fsr, up: fsr ? "fsr4" : "none" })} options={yesNo} />
+        <Row compact label={t("rUp")} value={a.up} onPick={up}
+          options={[["none", t("upNone")], ["fsr", t("upFsr")], ["fsr4", t("upFsr4")]]} />
         <Row compact label={t("rPrio")} value={a.prio} onPick={(prio) => setA({ ...a, prio })}
           options={[["perf", t("p_perf")], ["bal", t("p_bal")], ["qual", t("p_qual")], ["bat", t("p_bat")]]} />
+        <Row compact label={t("rSym")} value={sym} onPick={setSym}
+          options={[["5", t("sym5")], ["1", t("sym1")], ["2", t("sym2")], ["3", t("sym3")], ["4", t("sym4")]]} />
         <Row compact label={t("rTime")} value={secs} onPick={setSecs}
           options={TIMES.map((s): [number, string] => [s, s < 60 ? `${s} s` : `${s / 60} min`])} />
         {!!thumbs.length && <div className="px-shots">{thumbs.map((src, i) => <MsgThumb key={i} thumb={src} />)}</div>}
+        {!!session?.done && (
+          <div className="px-hint">{t("sessDoneState", { date: new Date(session.done.at).toLocaleDateString() })}
+            {verdictMeasure(session.done.measure, session.answers.fps, session.answers).heatWarn && <><br />{t("sessHeatWarn", { temp: String(verdictMeasure(session.done.measure, session.answers.fps, session.answers).temp) })}</>}
+            {!!session.thumbs.length && verdictMeasure(session.done.measure, session.answers.fps, session.answers).kind === "headroom" && (session.rounds?.quality ?? 0) < 3 && (
+              <GButton wide on disabled={!!pending} onClick={() => { closeModal?.(); void improveGraphics(); }}>{t("sessImprove")}</GButton>
+            )}
+          </div>
+        )}
+        {!!(session?.perf.length || session?.config.length) && !!session?.thumbs.length && (
+          <>
+            <div className="px-hint">{t("perfAskAdjusted")}</div>
+            <div className="px-qz-row">
+              <GButton on={adjustedOnly} onClick={() => void choose("only")}>{t("sessOnly")}</GButton>
+              <GButton onClick={() => void choose("other")}>{t("sessOther")}</GButton>
+              <GButton onClick={() => void choose("restart")}>{t("sessRestart")}</GButton>
+            </div>
+          </>
+        )}
         <DetailField value={detail} onChange={setDetail} onBusy={setDetailBusy} />
-        <div className="px-hint">{loadMeasure(appid) ? t("hasMeasure") : t("noMeasure")} · {t("shotHelps")}</div>
+        <div className="px-hint">{mismatch ? t("sessRestartNeeded")
+          : symptom && !hasPhoto ? t("perfNeedShot")
+          : `${loadMeasure(appid) ? t("hasMeasure") : t("noMeasure")} · ${t("shotHelps")}`}</div>
         <div className="px-qz-row">
-          <GButton on disabled={!!pending || detailBusy} onClick={() => { saveAnswers(a, appid); try { localStorage.setItem(TIME_KEY, String(secs)); } catch { /* sem armazenamento */ } queueSettings(a, detail.trim()); closeModal?.(); }}>{t("send")}</GButton>
+          <GButton on disabled={!!pending || detailBusy || (symptom && !hasPhoto)} onClick={send}>{t("send")}</GButton>
         </div>
+        {/^\d+$/.test(appid) && Number(appid) < 10_000_000 && (
+          <GButton wide onClick={() => Navigation.NavigateToExternalWeb(`https://www.protondb.com/app/${appid}`)}>🔗 {t("protondb")}</GButton>
+        )}
       </Skin>
     </ModalRoot>
   );

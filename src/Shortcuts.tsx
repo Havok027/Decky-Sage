@@ -3,7 +3,6 @@ import { FaGamepad } from "react-icons/fa";
 import { t } from "./i18n";
 import { GButton } from "./ui";
 import { LOCKED, useMessages } from "./messages";
-import { openPerformance } from "./Performance";
 import { openQuestionnaire } from "./Questionnaire";
 import { queueMessage, quickAsk, toggleMulti, toggleQuick, toggleSpoiler, useChat } from "./useChat";
 
@@ -43,7 +42,7 @@ export default function Shortcuts({ game, disabled, onPick }: { game: string; di
         void (m.shot && multi && !shots.length ? queueMessage(m.text, hint) : quickAsk(m.text, m.shot, hint));
       });
       })}
-      {LOCKED.map(([n, icon]) => item(n, `${icon} ${t(`q${n}`)}`, t(`d${n}`), () => void (n === "5" ? openQuestionnaire() : openPerformance())))}
+      {LOCKED.map(([n, icon]) => item(n, `${icon} ${t(`q${n}`)}`, t(`d${n}`), () => void openQuestionnaire()))}
       <GButton on={multi} onClick={toggleMulti}>📷 {t("multiShot")}: {t(multi ? "on" : "off")}</GButton>
       <GButton on={spoiler} onClick={toggleSpoiler}>🙈 {t("spoiler")}: {t(spoiler ? "on" : "off")}</GButton>
     </Focusable>

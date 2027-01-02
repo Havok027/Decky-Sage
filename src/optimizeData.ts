@@ -53,6 +53,21 @@ export const logSummary = (m: Measure | null, l: Pick<Labels, "log" | "noLog">):
 
 /** Metadados curtos de cada captura (até 4), na ordem em que a IA as recebe: ordem e o
  * resumo da medição (FPS/gargalo) quando houver. Vai no texto do pedido, junto dos rótulos dos prints. */
+/** Resultado da medição em uma linha, para a mensagem do sistema no chat antes da IA. */
+export const measureResultLine = (text: string, bottleneckLabel: string): string => {
+  const n = parseMeasure(text);
+  if (!n) return "";
+  const gpu = Number(text.match(/GPU load %: avg ([\d.]+)/)?.[1] ?? 0);
+  const temp = Math.max(n.cpuTemp, n.gpuTemp);
+  const kind = n.bottleneck.startsWith("GPU") ? "GPU" : n.bottleneck.startsWith("CPU") ? "CPU"
+    : n.bottleneck.startsWith("VRAM") ? "VRAM" : n.bottleneck.startsWith("thermal") ? "🌡"
+    : n.bottleneck.startsWith("power") ? "⚡" : "";
+  return [`FPS ${n.avg}`, `1% low ${n.low1}`,
+    ...(gpu ? [`GPU ${Math.round(gpu)}%`] : []),
+    ...(temp ? [`${Math.round(temp)} °C`] : []),
+    ...(kind ? [`${bottleneckLabel}: ${kind}`] : [])].join(" · ");
+};
+
 export const shotMeta = (count: number, m: Measure | null): string => {
   const n = Math.max(0, Math.min(4, count));
   if (!n) return "";

@@ -28,9 +28,22 @@ test("timer: fallback direto na janela principal quando o hook não é alcançá
   assert.match(src, /AddMinimumCompositionStateRequest\(COMPOSITION_NOTIFICATION, REQUEST_NAME\)/);
   assert.match(src, /RemoveMinimumCompositionStateRequest\(COMPOSITION_NOTIFICATION, REQUEST_NAME\)/);
   assert.match(src, /REQUEST_NAME = "DeckySage"/);
-  // Nada de resolver uma vez no carregamento e desistir: resolve a cada
-  // montagem e procura de novo enquanto o timer estiver na tela.
+  // Nada de resolver uma vez no carregamento e desistir.
   assert.doesNotMatch(src, /const useComposition = findCompositionHook\(\)/);
-  assert.match(src, /useState<CompositionPath \| null>\(resolveComposition\)/);
-  assert.match(src, /setInterval\(\(\) => \{\s*const found = resolveComposition\(\)/);
+});
+
+test("timer: não congela a Steam ao começar a medir", () => {
+  // Loja direta primeiro (barata, provada); varredura de módulos só sem loja
+  // e uma única vez por carga — repetir a varredura travava o overlay.
+  const resolve = src.slice(src.indexOf("function resolveComposition"));
+  assert.ok(resolve.indexOf("mainWindowStore()") < resolve.indexOf("findModuleHook()"));
+  assert.match(src, /hookScanned/);
+  assert.match(src, /if \(hookScanned\) return null/);
+  // Retry só recheca a loja, nunca revarre módulos.
+  assert.doesNotMatch(src, /setInterval\(\(\) => \{\s*const found = resolveComposition/);
+  assert.match(src, /const store = mainWindowStore\(\);\s*\n\s*if \(store\)/);
+  // Resolve depois da pintura, não no render do clique; falha some só o pedido.
+  assert.match(src, /useState<CompositionPath \| null>\(null\)/);
+  assert.match(src, /CompositionBoundary/);
+  assert.match(src, /getDerivedStateFromError/);
 });

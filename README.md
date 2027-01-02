@@ -25,13 +25,12 @@ As fotos foram tiradas na fase Decky-Gemi, antes da troca de nome.
 - **Conversas:** cada jogo tem seu chat. O botão 💬 abre o chat geral, o do jogo aberto ou o de qualquer jogo anterior, mesmo sem jogo aberto. A IA sabe de qual jogo é a conversa. Em chat de outro jogo, os atalhos e o print da tela ficam desativados (são do jogo aberto).
 - Atalhos de jogo, que tiram o print sozinhos: O que é isso na tela, e o que ela faz?, Como isto funciona?, Para onde vou agora?, Como vencer isto?, Qual o próximo objetivo?
 - Toda pergunta informa o aparelho real à IA (nome, SteamOS, tela e RAM), então as respostas servem para o seu modelo, não só para o Steam Deck.
-- **Melhores configurações**: questionário por jogo (resolução, FPS alvo de 30 a 120, framegen, FSR 4 mod, prioridade) com TDP sugerido na resposta.
-- **Analisar desempenho**: mede CPU, GPU, temperaturas, fan, consumo e bateria pelo tempo que você escolher (de 20 s a 10 min), com tendência ao longo da medição, junto com o **FPS e o 1% low do MangoHud**. Você informa a meta de FPS, o upscale (nenhum, FSR ou FSR 4 mod) e o framegen; a IA compara com o medido, aponta o gargalo, avalia o upscale e o framegen e sugere o melhor Proton.
+- **Otimizar jogo**: questionário por jogo (resolução, FPS alvo de 30 a 120, framegen, upscale, prioridade e sintoma opcional) com medição pelo gamescope; sem sintoma monta as configurações para a meta, com sintoma aponta o gargalo. O timer da medição aparece no chat como mensagem do sistema, com o resultado (FPS, 1% low, GPU) antes da resposta.
 - A análise calcula achados objetivos (temperatura de 90 °C ou mais, FPS abaixo da meta, engasgos, GPU saturada, CPU limitando, limite de energia, RAM cheia) e a IA sugere ajustes por efeito esperado. Consulta o resumo do **ProtonDB** do jogo (nível, nota e relatos) e tem um botão para abrir a página.
 - Estilo de resposta (Curta, Normal ou Detalhada) e modo Sem spoilers.
 - **Troca automática de modelo e de IA** quando a cota acaba, com aviso no chat e opção de escolher outro modelo.
 - Botões Parar, Copiar e notificação quando a resposta chega com o menu fechado.
-- **Mensagens automáticas editáveis** (aba Geral das Configurações): até 20, com restauração das padrão e print opcional nas criadas por você. Melhores configurações e Analisar desempenho são fixas.
+- **Mensagens automáticas editáveis** (aba Geral das Configurações): até 20, com restauração das padrão e print opcional nas criadas por você. Otimizar jogo é fixa.
 - Idiomas: português, inglês e espanhol (automático pelo Steam ou escolhido em Configurações).
 
 ## Instalação

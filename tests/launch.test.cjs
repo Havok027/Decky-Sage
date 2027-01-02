@@ -26,7 +26,7 @@ test("limpeza do preparo antigo: só tokens nossos, edição e mako-run ficam", 
 test("sem botão Avaliar nem preparo MangoHud no fluxo", () => {
   const read = (n) => fs.readFileSync(path.join(__dirname, "..", "src", n), "utf8");
   assert.ok(!fs.existsSync(path.join(__dirname, "..", "src", "otimizar.tsx")));
-  for (const f of ["index.tsx", "Settings.tsx", "Performance.tsx", "Questionnaire.tsx", "useChat.ts", "capture.ts", "api.ts"]) {
+  for (const f of ["index.tsx", "Settings.tsx", "Questionnaire.tsx", "Shortcuts.tsx", "useChat.ts", "capture.ts", "api.ts"]) {
     assert.doesNotMatch(read(f), /enableMango|mangoActive|mangoStatus|evalButton|optCorner/, f);
   }
   assert.match(read("index.tsx"), /addGlobalComponent\("DeckySageMeasureTimer"/);

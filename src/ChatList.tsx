@@ -1,5 +1,5 @@
 import { Focusable, Navigation, showModal } from "@decky/ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FaRobot } from "react-icons/fa";
 import { t } from "./i18n";
 import type { Msg } from "./types";
@@ -23,12 +23,19 @@ const systemText = (s: Msg["sys"]): string => {
 export default function ChatList({ messages, pending, pendingThumbs = [], game = "", quick = false }: { messages: Msg[]; pending: string; pendingThumbs?: string[]; game?: string; quick?: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const { quota, exhausted, failedOpt, waitShot, waitMsg, shots, shooting, capture } = useChat();
+  const { quota, exhausted, failedOpt, waitShot, waitMsg, shots, shooting, capture, measureMsg } = useChat();
   const queued = !!waitMsg && waitMsg.chat === chatKey();
   const waiting = !!waitShot && waitShot.chat === chatKey();
   const session = currentSession();
   const doneHeadroom = session?.done ? verdictMeasure(session.done.measure, session.answers.fps) : null;
   const sessionDate = session ? new Date(session.at).toLocaleDateString() : "";
+
+  const [, setTick] = useState(0);
+  useEffect(() => { // relógio da mensagem do sistema enquanto mede
+    if (!measureMsg) return;
+    const timer = setInterval(() => setTick((n) => n + 1), 500);
+    return () => clearInterval(timer);
+  }, [measureMsg]);
 
   useEffect(() => {
     if (pending || quick) stick.current = true;
@@ -38,7 +45,7 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
 
   const bubble = (key: string | number, msg: Msg, copy = false) => msg.role === "system" ? (
     <div key={key} className="px-msg system">
-      <div className="px-sys">{systemText(msg.sys)}</div>
+      <div className="px-sys">{msg.text || systemText(msg.sys)}</div>
     </div>
   ) : (
     <div key={key} className={`px-msg ${msg.role}`}>
@@ -128,7 +135,18 @@ export default function ChatList({ messages, pending, pendingThumbs = [], game =
             </div>
           </div>
         )}
-        {capture && (
+        {measureMsg ? (
+          <div className="px-msg system">
+            <div className="px-sys">
+              {t(measureMsg.phase === "warmup" ? "sysWarmup" : "sysMeasuring", {
+                time: (() => { const left = Math.max(0, Math.ceil((measureMsg.endsAt - Date.now()) / 1000));
+                  return `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`; })(),
+              })}
+              {measureMsg.phase === "warmup" && <GButton wide on onClick={startCaptureNow}>▶ {t("capNow")}</GButton>}
+              <GButton wide onClick={cancelCapture}>{t("cancelMsg")}</GButton>
+            </div>
+          </div>
+        ) : capture && (
           <div className="px-msg system">
             <div className="px-sys">
               {t(capture === "warmup" ? "capWaiting" : "capRunning")}

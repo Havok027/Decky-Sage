@@ -395,3 +395,10 @@ test("0.4.46 erro da IA reenvia print e log salvos, sem pedir de novo", () => {
   assert.match(chat, /retryFailed/);
   assert.match(chat, /retryHint/);
 });
+
+test("resultado da medição em uma linha para o chat", () => {
+  const { measureResultLine } = mod.exports;
+  const text = "FPS (gamescope final displayed frames): avg 59, 1% low 43, 0.1% low 30\nGPU load %: avg 97.2 / min 90 / max 99\nGPU temp C: avg 76.0 / min 70 / max 80\n- Dominant bottleneck: GPU (avg load 97%)";
+  assert.strictEqual(measureResultLine(text, "gargalo"), "FPS 59 · 1% low 43 · GPU 97% · 76 °C · gargalo: GPU");
+  assert.strictEqual(measureResultLine("sem fps", "gargalo"), "");
+});
